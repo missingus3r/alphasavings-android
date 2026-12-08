@@ -1,5 +1,6 @@
 package io.github.missingus3r.alphasavings.ui
 
+import androidx.compose.ui.draw.blur
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -26,7 +27,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -77,6 +77,15 @@ import java.util.Locale
 
 val LocalPalette = staticCompositionLocalOf { PALETTES[1] }
 
+/** Ojito de Ahorros: con `hidden` los montos propios se muestran como «••••». */
+object Privacy {
+    var hidden by mutableStateOf(false)
+}
+
+/** Montos propios (cuentas, metas, total): respetan el ojito. Mercados y diálogos de carga no. */
+fun secretMoney(v: Double, c: Currency): String = if (Privacy.hidden) c.symbol + " ••••" else Calc.money(v, c)
+fun secretSigned(v: Double, c: Currency): String = if (Privacy.hidden) (if (v >= 0) "+" else "−") + c.symbol + " ••••" else Calc.signedMoney(v, c)
+
 val DATE: DateTimeFormatter = DateTimeFormatter.ofPattern("dd/MM/yyyy")
 val SHORT: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM", Locale.forLanguageTag("es-UY"))
 
@@ -86,11 +95,15 @@ sealed interface Open {
     data class Move(val account: Account, val mode: MoveMode) : Open
     data class EditGoal(val goal: Goal?) : Open
     data class Detail(val accountId: String) : Open
+    data class EditMovement(val accountId: String, val movement: io.github.missingus3r.alphasavings.data.Movement) : Open
+    data object Emergency : Open
+    data object ReorderAccounts : Open
+    data object ReorderGoals : Open
 }
 
 enum class Tab(val label: String) { SAVINGS("Ahorros"), MARKETS("Mercados"), SETTINGS("Ajustes") }
 
-enum class MoveMode(val label: String) { IN("Ingresar"), OUT("Sacar"), SET("Fijar saldo") }
+enum class MoveMode(val label: String) { IN("Ingresar"), OUT("Sacar"), SET("Corregir") }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -102,6 +115,18 @@ fun AhorrosScreen(app: App, p: Palette, onTheme: (String) -> Unit) {
     var open by remember { mutableStateOf<Open?>(null) }
     var tab by remember { mutableStateOf(Tab.SAVINGS) }
     val scope = rememberCoroutineScope()
+    // El fondo y su piso viajan con los datos (Mongo, colección «ajustes»).
+    val emergencyPct = snap.config.emergencyPct
+    Calc.floorPct = snap.config.floorPct
+    LaunchedEffect(Unit) {
+        // Migración de la 0.5.x: el % estaba guardado solo en el teléfono.
+        val old = app.prefs.getFloat("emergencyPct", 0f).toDouble()
+        if (old > 0 && app.store.snap.value.config.updatedAt == 0L) app.store.saveSettings(old, 50.0)
+    }
+    var compact by remember { mutableStateOf(app.prefs.getBoolean("compactAccounts", false)) }
+    var goalsFolded by remember { mutableStateOf(app.prefs.getBoolean("goalsFolded", false)) }
+    var emergencyFolded by remember { mutableStateOf(app.prefs.getBoolean("emergencyFolded", false)) }
+    LaunchedEffect(Unit) { Privacy.hidden = app.prefs.getBoolean("hideAmounts", false) }
 
     // Al volver a la app las cuotas de las metas se recalculan con la fecha de hoy.
     LifecycleResumeEffect(Unit) {
@@ -112,6 +137,8 @@ fun AhorrosScreen(app: App, p: Palette, onTheme: (String) -> Unit) {
     MaterialTheme(colorScheme = p.scheme()) {
         CompositionLocalProvider(LocalPalette provides p) {
             Scaffold(
+                // Con un diálogo u hoja abierta el fondo se desenfoca (Android 12 o más nuevo).
+                modifier = Modifier.blur(if (Modal.count > 0) 14.dp else 0.dp),
                 containerColor = p.bg,
                 topBar = {
                     TopAppBar(
@@ -122,6 +149,10 @@ fun AhorrosScreen(app: App, p: Palette, onTheme: (String) -> Unit) {
                             }
                         },
                         actions = {
+                            if (tab == Tab.SAVINGS) IconButton(onClick = {
+                                Privacy.hidden = !Privacy.hidden
+                                app.prefs.edit().putBoolean("hideAmounts", Privacy.hidden).apply()
+                            }) { Icon(if (Privacy.hidden) EyeOffIcon else EyeIcon, if (Privacy.hidden) "Mostrar montos" else "Ocultar montos") }
                             if (tab == Tab.SAVINGS) IconButton(onClick = {
                                 scope.launch { app.rates.refresh(force = true) }
                                 scope.launch { app.sync.run() }
@@ -146,8 +177,14 @@ fun AhorrosScreen(app: App, p: Palette, onTheme: (String) -> Unit) {
                 },
             ) { pad ->
                 when (tab) {
-                    Tab.SAVINGS -> Content(snap, rate.uyuPerUsd, rate.at, today, pad) { open = it }
-                    Tab.MARKETS -> MarketsScreen(app, rate.uyuPerUsd, pad)
+                    Tab.SAVINGS -> Content(snap, rate.uyuPerUsd, rate.at, today, emergencyPct, compact,
+                        onCompact = { compact = !compact; app.prefs.edit().putBoolean("compactAccounts", compact).apply() },
+                        goalsFolded = goalsFolded,
+                        onFoldGoals = { goalsFolded = !goalsFolded; app.prefs.edit().putBoolean("goalsFolded", goalsFolded).apply() },
+                        emergencyFolded = emergencyFolded,
+                        onFoldEmergency = { emergencyFolded = !emergencyFolded; app.prefs.edit().putBoolean("emergencyFolded", emergencyFolded).apply() },
+                        pad = pad) { open = it }
+                    Tab.MARKETS -> MarketsScreen(app, rate, pad)
                     Tab.SETTINGS -> SettingsScreen(app, p, pad, onTheme)
                 }
             }
@@ -158,22 +195,42 @@ fun AhorrosScreen(app: App, p: Palette, onTheme: (String) -> Unit) {
                     onSave = { bank, number, cur, kind, r, start, end ->
                         app.store.saveAccount(o.account?.id, bank, number, cur, kind, r, start, end); open = null
                     })
-                is Open.Move -> MoveDialog(o.account, o.mode, Calc.balance(o.account.id, snap.movements),
+                is Open.Move -> MoveDialog(o.account, o.mode, Calc.balance(o.account.id, snap.movements), hasEmergency = emergencyPct > 0,
                     onDismiss = { open = null },
-                    onSave = { amount, kind, note -> app.store.addMovement(o.account.id, amount, kind, note); open = null })
+                    onSave = { amount, kind, note, fromEm -> app.store.addMovement(o.account.id, amount, kind, note, fromEm); open = null })
                 is Open.EditGoal -> GoalDialog(o.goal, snap.accounts.filter { !it.deleted }, rate.uyuPerUsd,
+                    goalCount = snap.goals.count { !it.deleted },
+                    otherPercent = Calc.assignedPercent(snap.goals.filter { it.id != o.goal?.id }),
+                    available = { cur -> Calc.available(snap, cur, rate.uyuPerUsd, today, emergencyPct) },
                     onDismiss = { open = null },
-                    onSave = { name, target, cur, deadline, acc ->
-                        app.store.saveGoal(o.goal?.id, name, target, cur, deadline, acc); open = null
+                    onSave = { name, target, cur, deadline, acc, prio, pct ->
+                        app.store.saveGoal(o.goal?.id, name, target, cur, deadline, acc, prio, pct); open = null
                     },
                     onDelete = { o.goal?.let { app.store.deleteGoal(it.id) }; open = null })
                 is Open.Detail -> snap.accounts.find { it.id == o.accountId && !it.deleted }?.let { acc ->
                     DetailSheet(acc, snap.movements, today, onDismiss = { open = null },
                         onEdit = { open = Open.EditAccount(acc) },
                         onMove = { open = Open.Move(acc, it) },
+                        onEditMovement = { open = Open.EditMovement(acc.id, it) },
                         onDeleteMovement = { app.store.deleteMovement(it) },
+                        splits = if (emergencyPct > 0) Calc.allocate(snap, rate.uyuPerUsd, emergencyPct).splits else emptyMap(),
                         onDeleteAccount = { app.store.deleteAccount(acc.id); open = null })
                 } ?: run { open = null }
+                is Open.EditMovement -> snap.accounts.find { it.id == o.accountId }?.let { acc ->
+                    EditMovementDialog(acc, o.movement, onDismiss = { open = Open.Detail(acc.id) },
+                        onSave = { amount, note -> app.store.editMovement(o.movement.id, amount, note); open = Open.Detail(acc.id) })
+                } ?: run { open = null }
+                Open.Emergency -> EmergencyDialog(emergencyPct, snap.config.floorPct, Calc.total(snap, Currency.UYU, rate.uyuPerUsd, today),
+                    onDismiss = { open = null },
+                    onSave = { pct, floor -> app.store.saveSettings(pct, floor); open = null })
+                Open.ReorderAccounts -> ReorderSheet("Ordenar cuentas",
+                    sortedAccounts(snap).map { it.id to (it.bank + "  ·  " + it.currency.symbol) },
+                    numbered = false, onDismiss = { open = null },
+                    onDone = { app.store.reorderAccounts(it); open = null })
+                Open.ReorderGoals -> ReorderSheet("Prioridad de las metas",
+                    sortedGoals(snap).map { it.id to it.name },
+                    numbered = true, onDismiss = { open = null },
+                    onDone = { app.store.reorderGoals(it); open = null })
             }
         }
     }
@@ -198,10 +255,23 @@ private fun SyncLine(s: SyncState) {
 private fun hhmm(t: Long) = java.text.SimpleDateFormat("HH:mm", Locale.getDefault()).format(java.util.Date(t))
 
 @Composable
-private fun Content(snap: Snapshot, rate: Double, rateAt: Long, today: LocalDate, pad: PaddingValues, open: (Open) -> Unit) {
+fun sortedAccounts(snap: Snapshot) =
+    snap.accounts.filter { !it.deleted }.sortedWith(compareBy({ it.order ?: Int.MAX_VALUE }, { it.createdAt }))
+
+fun sortedGoals(snap: Snapshot) =
+    snap.goals.filter { !it.deleted }.sortedWith(compareBy({ it.order ?: Int.MAX_VALUE }, { it.deadline }))
+
+@Composable
+private fun Content(
+    snap: Snapshot, rate: Double, rateAt: Long, today: LocalDate, emergencyPct: Double,
+    compact: Boolean, onCompact: () -> Unit,
+    goalsFolded: Boolean, onFoldGoals: () -> Unit, emergencyFolded: Boolean, onFoldEmergency: () -> Unit,
+    pad: PaddingValues, open: (Open) -> Unit,
+) {
     val p = LocalPalette.current
-    val accounts = snap.accounts.filter { !it.deleted }.sortedBy { it.createdAt }
-    val goals = snap.goals.filter { !it.deleted }.sortedBy { it.deadline }
+    val accounts = sortedAccounts(snap)
+    val goals = sortedGoals(snap)
+    val assigned = Calc.assignedPercent(goals)
     val full: (androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope.() -> GridItemSpan) = { GridItemSpan(maxLineSpan) }
 
     // Columnas según el ancho: una en el teléfono, dos o tres en tablet o acostado.
@@ -213,16 +283,62 @@ private fun Content(snap: Snapshot, rate: Double, rateAt: Long, today: LocalDate
         modifier = Modifier.fillMaxSize(),
     ) {
         item(span = full) { TotalCard(snap, rate, rateAt, today) }
+        item(span = full) { EmergencyCard(snap, rate, today, emergencyPct, emergencyFolded, onFoldEmergency) { open(Open.Emergency) } }
 
-        item(span = full) { Header("Metas", "Meta") { open(Open.EditGoal(null)) } }
+        item(span = full) {
+            Header("Metas", "Meta", onSort = if (goals.size > 1) ({ open(Open.ReorderGoals) }) else null,
+                fold = if (goals.isNotEmpty()) goalsFolded to onFoldGoals else null) { open(Open.EditGoal(null)) }
+        }
         if (goals.isEmpty()) item(span = full) { Hint("Poné una meta (por ejemplo US$ 5.000 para diciembre) y te digo cuánto ahorrar por mes.") }
-        items(goals, key = { "g" + it.id }) { g ->
-            GoalCard(Calc.goal(g, snap, rate, today), accounts.find { it.id == g.accountId }, rate) { open(Open.EditGoal(g)) }
+        if (assigned > 100.005) item(span = full) {
+            Text("Ojo: las metas tienen asignado el ${Calc.number(assigned)} % de los ahorros (más de 100 %).",
+                color = p.down, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 4.dp))
+        }
+        if (goalsFolded) {
+            // Plegadas: una línea por meta con su avance; se toca para editarla.
+            item(span = full) {
+                FlatCard {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        goals.forEachIndexed { i, g ->
+                            val st = Calc.goal(g, snap, rate, today, emergencyPct)
+                            Column(Modifier.clip(RoundedCornerShape(8.dp)).clickable { open(Open.EditGoal(g)) }) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("#${i + 1}", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = p.accentText, modifier = Modifier.width(32.dp))
+                                    Text(g.name, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                    Text("${(st.progress * 100).toInt()} %", fontWeight = FontWeight.Bold, color = p.accentText)
+                                }
+                                Spacer(Modifier.height(4.dp))
+                                LinearProgressIndicator(progress = { st.progress.toFloat() },
+                                    modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)),
+                                    color = p.accent, trackColor = p.muted.copy(alpha = 0.2f), gapSize = 0.dp, drawStopIndicator = {})
+                            }
+                        }
+                    }
+                }
+            }
+        } else items(goals, key = { "g" + it.id }) { g ->
+            GoalCard(Calc.goal(g, snap, rate, today, emergencyPct), accounts.find { it.id == g.accountId }, rate,
+                priority = goals.indexOf(g) + 1) { open(Open.EditGoal(g)) }
         }
 
-        item(span = full) { Header("Cuentas", "Cuenta") { open(Open.EditAccount(null)) } }
+        item(span = full) {
+            Header("Cuentas", "Cuenta", onSort = if (accounts.size > 1) ({ open(Open.ReorderAccounts) }) else null,
+                extra = if (accounts.isNotEmpty()) (if (compact) "Expandir" else "Compacto") to onCompact else null) { open(Open.EditAccount(null)) }
+        }
         if (accounts.isEmpty()) item(span = full) { Hint("Agregá tu primera caja de ahorro: banco o billetera, número y moneda.") }
-        items(accounts, key = { "a" + it.id }) { a ->
+        if (compact) {
+            // Compacto: dos por fila, solo banco y saldo; se toca para ver el detalle.
+            item(span = full) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    accounts.chunked(2).forEach { row ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            row.forEach { a -> MiniAccountCard(a, snap, today, Modifier.weight(1f)) { open(Open.Detail(a.id)) } }
+                            if (row.size == 1) Spacer(Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+        } else items(accounts, key = { "a" + it.id }) { a ->
             AccountCard(a, snap, today, onOpen = { open(Open.Detail(a.id)) }, onMove = { open(Open.Move(a, it)) })
         }
     }
@@ -234,22 +350,38 @@ fun FlatCard(modifier: Modifier = Modifier, onClick: (() -> Unit)? = null, conte
     Surface(
         color = p.card,
         shape = RoundedCornerShape(16.dp),
+        // En el tema de negro total las tarjetas son del color del fondo: se marcan con un borde.
+        border = if (p.card == p.bg) androidx.compose.foundation.BorderStroke(1.dp, p.muted.copy(alpha = 0.5f)) else null,
         modifier = modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
             .let { if (onClick != null) it.clickable(onClick = onClick) else it },
     ) { Box(Modifier.padding(16.dp)) { content() } }
 }
 
 @Composable
-private fun Header(title: String, add: String, onAdd: () -> Unit) {
+private fun Header(
+    title: String, add: String, onSort: (() -> Unit)? = null, extra: Pair<String, () -> Unit>? = null,
+    fold: Pair<Boolean, () -> Unit>? = null, onAdd: () -> Unit,
+) {
+    val p = LocalPalette.current
     Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(title, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-        TextButton(onClick = onAdd) {
-            Icon(Icons.Default.Add, null, Modifier.size(18.dp))
-            Spacer(Modifier.width(4.dp))
-            Text(add)
+        fold?.let { (folded, f) ->
+            IconButton(onClick = f) { Icon(if (folded) ChevronDown else ChevronUp, if (folded) "Desplegar" else "Plegar", tint = p.accentText) }
         }
+        extra?.let { (label, f) ->
+            IconButton(onClick = f) { Icon(if (label == "Compacto") GridIcon else ListIcon, label, tint = p.accentText) }
+        }
+        if (onSort != null) IconButton(onClick = onSort) { Icon(SortIcon, "Ordenar", tint = p.accentText) }
+        IconButton(onClick = onAdd) { Icon(Icons.Default.Add, "Agregar ${add.lowercase()}", tint = p.accentText) }
     }
 }
+
+val ChevronUp = svgIcon("Plegar", "M7.41,15.41L12,10.83l4.59,4.58L18,14l-6,-6 -6,6z")
+val ChevronDown = svgIcon("Desplegar", "M7.41,8.59L12,13.17l4.59,-4.58L18,10l-6,6 -6,-6 1.41,-1.41z")
+
+private val SortIcon = svgIcon("Ordenar", "M16,17.01V10h-2v7.01h-3L15,21l4,-3.99h-3zM9,3L5,6.99h3V14h2V6.99h3L9,3z")
+private val GridIcon = svgIcon("Compacto", "M3,3v8h8V3H3zM9,9H5V5h4V9zM3,13v8h8v-8H3zM9,19H5v-4h4V19zM13,3v8h8V3H13zM19,9h-4V5h4V9zM13,13v8h8v-8H13zM19,19h-4v-4h4V19z")
+private val ListIcon = svgIcon("Expandir", "M3,13h2v-2H3v2zM3,17h2v-2H3v2zM3,9h2V7H3v2zM7,13h14v-2H7v2zM7,17h14v-2H7v2zM7,7v2h14V7H7z")
 
 @Composable
 private fun Hint(text: String) {
@@ -259,15 +391,78 @@ private fun Hint(text: String) {
 @Composable
 private fun TotalCard(snap: Snapshot, rate: Double, rateAt: Long, today: LocalDate) {
     val p = LocalPalette.current
-    Surface(color = p.accent, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(20.dp)) {
-            Text("Total ahorrado", color = p.onAccent.copy(alpha = 0.8f), fontSize = 14.sp)
-            Text(Calc.money(Calc.total(snap, Currency.UYU, rate, today), Currency.UYU), color = p.onAccent,
-                fontSize = 32.sp, fontWeight = FontWeight.Bold)
-            Text("= " + Calc.money(Calc.total(snap, Currency.USD, rate, today), Currency.USD), color = p.onAccent, fontSize = 18.sp)
-            Spacer(Modifier.height(8.dp))
-            val when_ = if (rateAt == 0L) "aproximado, sin internet todavía" else "al " + hhmmDate(rateAt)
-            Text("Dólar: ${Calc.money(rate, Currency.UYU)} ($when_)", color = p.onAccent.copy(alpha = 0.8f), fontSize = 12.sp)
+    val on = p.onAccent
+    val live = snap.accounts.filter { !it.deleted }
+    val inUyu = live.filter { it.currency == Currency.UYU }.sumOf { Calc.value(it, snap.movements, today) }
+    val inUsd = live.filter { it.currency == Currency.USD }.sumOf { Calc.value(it, snap.movements, today) }
+    val totalUyu = Calc.total(snap, Currency.UYU, rate, today)
+    val big = secretMoney(totalUyu, Currency.UYU)
+    // El número grande ocupa el ancho: cuanto más largo, un poco más chico, siempre en una línea.
+    val bigSize = when { big.length <= 10 -> 46.sp; big.length <= 13 -> 40.sp; else -> 34.sp }
+    val shade = androidx.compose.ui.graphics.lerp(p.accent, if (on == Color.White) Color.Black else Color.White, 0.18f)
+
+    Box(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
+            .background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(p.accent, shade)))
+            .padding(horizontal = 22.dp, vertical = 22.dp),
+    ) {
+        Column {
+            Text("TOTAL AHORRADO", color = on.copy(alpha = 0.75f), fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                letterSpacing = 1.5.sp)
+            Spacer(Modifier.height(4.dp))
+            Text(big, color = on, fontSize = bigSize, fontWeight = FontWeight.ExtraBold, maxLines = 1,
+                letterSpacing = (-0.5).sp, lineHeight = bigSize)
+            Text("≈ " + secretMoney(Calc.total(snap, Currency.USD, rate, today), Currency.USD), color = on,
+                fontSize = 22.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            Spacer(Modifier.height(16.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                StatPill("En pesos", secretMoney(inUyu, Currency.UYU), on, Modifier.weight(1f))
+                StatPill("En dólares", secretMoney(inUsd, Currency.USD), on, Modifier.weight(1f))
+            }
+            Spacer(Modifier.height(10.dp))
+            val when_ = if (rateAt == 0L) "aproximado" else hhmmDate(rateAt)
+            Text("Dólar ${Calc.money(rate, Currency.UYU)} · $when_", color = on.copy(alpha = 0.7f), fontSize = 12.sp)
+        }
+    }
+}
+
+@Composable
+private fun StatPill(label: String, value: String, on: Color, modifier: Modifier) {
+    Column(modifier.clip(RoundedCornerShape(14.dp)).background(on.copy(alpha = 0.12f)).padding(horizontal = 12.dp, vertical = 10.dp)) {
+        Text(label, color = on.copy(alpha = 0.75f), fontSize = 12.sp)
+        Text(value, color = on, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+            overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** Fondo de emergencia: el porcentaje apartado de los ahorros y cuánto es. Se toca para cambiarlo. */
+@Composable
+private fun EmergencyCard(snap: Snapshot, rate: Double, today: LocalDate, pct: Double, folded: Boolean, onFold: () -> Unit, onEdit: () -> Unit) {
+    val p = LocalPalette.current
+    FlatCard(onClick = onEdit) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Fondo de emergencia", fontWeight = FontWeight.Bold, fontSize = 17.sp, modifier = Modifier.weight(1f))
+                if (folded && pct > 0.0) Text(secretMoney(Calc.emergency(snap, Currency.UYU, rate, today, pct), Currency.UYU) + "  ·  ",
+                    color = p.muted, fontSize = 14.sp)
+                Text("${Calc.number(pct)} %", fontWeight = FontWeight.Bold, color = p.accentText)
+                Icon(if (folded) ChevronDown else ChevronUp, if (folded) "Desplegar" else "Plegar", tint = p.accentText,
+                    modifier = Modifier.padding(start = 6.dp).clip(CircleShape).clickable(onClick = onFold).padding(4.dp))
+            }
+            if (folded) {
+                // Plegado: solo la línea de arriba.
+            } else if (pct <= 0.0) {
+                Text("Tocá para apartar un porcentaje de tus ahorros como fondo de emergencia.", color = p.muted, fontSize = 14.sp)
+            } else {
+                Text(secretMoney(Calc.emergency(snap, Currency.UYU, rate, today, pct), Currency.UYU) + "  ·  " +
+                    secretMoney(Calc.emergency(snap, Currency.USD, rate, today, pct), Currency.USD), fontSize = 16.sp)
+                Text("Para metas quedan " + secretMoney(Calc.available(snap, Currency.UYU, rate, today, pct), Currency.UYU),
+                    color = p.muted, fontSize = 13.sp)
+                val missing = Calc.emergencyMissing(snap, Currency.UYU, rate, today, pct)
+                if (missing > 0.5) Text("Faltan " + secretMoney(missing, Currency.UYU) +
+                    " para completarlo: se repone con lo que sobre después de la cuota de las metas",
+                    color = p.down, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            }
         }
     }
 }
@@ -275,22 +470,26 @@ private fun TotalCard(snap: Snapshot, rate: Double, rateAt: Long, today: LocalDa
 private fun hhmmDate(t: Long) = java.text.SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()).format(java.util.Date(t))
 
 @Composable
-private fun GoalCard(s: io.github.missingus3r.alphasavings.logic.GoalStatus, account: Account?, rate: Double, onClick: () -> Unit) {
+private fun GoalCard(s: io.github.missingus3r.alphasavings.logic.GoalStatus, account: Account?, rate: Double, priority: Int, onClick: () -> Unit) {
     val p = LocalPalette.current
     val g = s.goal
     val c = g.currency
     val o = c.other()
-    fun both(v: Double) = Calc.money(v, c) + "  ·  " + Calc.money(Calc.convert(v, c, o, rate), o)
+    fun both(v: Double) = secretMoney(v, c) + "  ·  " + secretMoney(Calc.convert(v, c, o, rate), o)
     val deadline = runCatching { LocalDate.parse(g.deadline).format(DATE) }.getOrDefault(g.deadline)
 
     FlatCard(onClick = onClick) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("#$priority", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = p.onAccent,
+                    modifier = Modifier.padding(end = 8.dp).clip(RoundedCornerShape(6.dp)).background(p.accent)
+                        .padding(horizontal = 7.dp, vertical = 2.dp))
                 Text(g.name, fontWeight = FontWeight.Bold, fontSize = 17.sp, modifier = Modifier.weight(1f),
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text("${(s.progress * 100).toInt()} %", fontWeight = FontWeight.Bold, color = p.accentText)
             }
             Text(both(g.target), fontSize = 14.sp)
+            g.percent?.let { Text("Recibe el ${Calc.number(it)} % de los ahorros", color = p.accentText, fontSize = 13.sp) }
             Text("Para el $deadline · ${Calc.timeLeft(s.daysLeft)}" + (account?.let { " · solo ${it.bank}" } ?: ""),
                 color = if (s.overdue) p.down else p.muted, fontSize = 13.sp)
             Spacer(Modifier.height(4.dp))
@@ -301,7 +500,7 @@ private fun GoalCard(s: io.github.missingus3r.alphasavings.logic.GoalStatus, acc
             )
             Spacer(Modifier.height(4.dp))
             if (s.reached) {
-                Text("¡Meta cumplida! Tenés " + Calc.money(s.saved, c), color = p.up, fontWeight = FontWeight.Bold)
+                Text("¡Meta cumplida! Tenés " + secretMoney(s.saved, c), color = p.up, fontWeight = FontWeight.Bold)
             } else {
                 Label("Tenés", both(s.saved))
                 Label("Te falta", both(s.remaining))
@@ -317,6 +516,23 @@ private fun Label(label: String, value: String, bold: Boolean = false) {
     Row {
         Text(label, color = LocalPalette.current.muted, fontSize = 14.sp, modifier = Modifier.width(88.dp))
         Text(value, fontSize = 14.sp, fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal)
+    }
+}
+
+@Composable
+private fun MiniAccountCard(a: Account, snap: Snapshot, today: LocalDate, modifier: Modifier, onOpen: () -> Unit) {
+    val p = LocalPalette.current
+    FlatCard(modifier = modifier, onClick = onOpen) {
+        Column {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(a.bank, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f))
+                CurrencyTag(a.currency, small = true)
+            }
+            Text(secretMoney(Calc.value(a, snap.movements, today), a.currency), fontSize = 18.sp, fontWeight = FontWeight.Bold,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (a.kind != Account.Kind.SAVINGS) Text(a.kind.label, color = p.muted, fontSize = 12.sp)
+        }
     }
 }
 
@@ -348,14 +564,14 @@ private fun AccountCard(a: Account, snap: Snapshot, today: LocalDate, onOpen: ()
                 }
             }
             Spacer(Modifier.height(6.dp))
-            Text(Calc.money(y.value, a.currency), fontSize = 26.sp, fontWeight = FontWeight.Bold)
+            Text(secretMoney(y.value, a.currency), fontSize = 26.sp, fontWeight = FontWeight.Bold)
             YieldLines(a, y)
             if (last != null) {
                 val m = last.movement
                 val color = if (m.amount >= 0) p.up else p.down
                 val pct = last.percent?.let { "  (" + Calc.percent(it) + ")" } ?: ""
                 val date = java.time.Instant.ofEpochMilli(m.at).atZone(java.time.ZoneId.systemDefault()).toLocalDate().format(SHORT)
-                Text("Último: " + Calc.signedMoney(m.amount, a.currency) + pct + " · " + date, color = color, fontSize = 13.sp)
+                Text("Último: " + secretSigned(m.amount, a.currency) + pct + " · " + date, color = color, fontSize = 13.sp)
             } else {
                 Text("Sin movimientos", color = p.muted, fontSize = 13.sp)
             }
@@ -375,24 +591,27 @@ fun YieldLines(a: Account, y: io.github.missingus3r.alphasavings.logic.Yield) {
     val p = LocalPalette.current
     val c = a.currency
     val rate = Calc.number(a.rate) + " % anual"
-    Text("${a.kind.label} · $rate · capital ${Calc.money(y.capital, c)}", color = p.muted, fontSize = 13.sp)
+    Text("${a.kind.label} · $rate · capital ${secretMoney(y.capital, c)}", color = p.muted, fontSize = 13.sp)
     if (a.kind == Account.Kind.TERM) {
         val end = a.endDate?.let { runCatching { LocalDate.parse(it).format(DATE) }.getOrNull() } ?: "sin fecha"
         val left = y.daysToEnd?.let { if (it > 0) "en $it ${if (it == 1L) "día" else "días"}" else "vencido" } ?: ""
-        Text("Interés ganado ${Calc.signedMoney(y.earned, c)} · al vencer ${Calc.signedMoney(y.atMaturity ?: 0.0, c)}",
+        Text("Interés ganado ${secretSigned(y.earned, c)} · al vencer ${secretSigned(y.atMaturity ?: 0.0, c)}",
             color = p.up, fontSize = 13.sp)
         Text("Vence el $end ($left)", color = if ((y.daysToEnd ?: 1) <= 0) p.accentText else p.muted, fontSize = 13.sp)
     } else {
-        Text("Ganancia estimada ${Calc.signedMoney(y.earned, c)}", color = p.up, fontSize = 13.sp)
+        Text("Ganancia estimada ${secretSigned(y.earned, c)}", color = p.up, fontSize = 13.sp)
     }
 }
 
 @Composable
-fun CurrencyTag(c: Currency) {
-    val p = LocalPalette.current
-    Text(if (c == Currency.UYU) "UYU" else "USD", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = p.muted,
-        modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(p.muted.copy(alpha = 0.15f)).padding(horizontal = 8.dp, vertical = 2.dp))
+fun CurrencyTag(c: Currency, small: Boolean = false) {
+    // Pesos en azul, dólares en verde (los mismos en todos los temas).
+    val bg = currencyColor(c)
+    Text(if (c == Currency.UYU) "UYU" else "USD", fontSize = if (small) 11.sp else 12.sp, fontWeight = FontWeight.Bold, color = onColor(bg),
+        modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(bg).padding(horizontal = if (small) 6.dp else 8.dp, vertical = 2.dp))
 }
+
+fun currencyColor(c: Currency): Color = if (c == Currency.UYU) Color(0xFF2F7DE1) else Color(0xFF239B56)
 
 @Composable
 fun PillButton(text: String, color: Color, modifier: Modifier = Modifier, onClick: () -> Unit) {
@@ -410,10 +629,28 @@ fun copy(ctx: Context, text: String) {
 
 /** Íconos de las pestañas (los de material-icons-core no traen uno de mercados). */
 fun Tab.icon(): androidx.compose.ui.graphics.vector.ImageVector = when (this) {
-    Tab.SAVINGS -> Icons.Default.Home
+    Tab.SAVINGS -> SavingsIcon
     Tab.SETTINGS -> Icons.Default.Settings
     Tab.MARKETS -> MarketsIcon
 }
+
+fun svgIcon(name: String, path: String) = androidx.compose.ui.graphics.vector.ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f)
+    .addPath(
+        androidx.compose.ui.graphics.vector.PathParser().parsePathString(path).toNodes(),
+        fill = androidx.compose.ui.graphics.SolidColor(androidx.compose.ui.graphics.Color.Black),
+    ).build()
+
+private val EyeIcon = svgIcon("Ver", "M12,4.5C7,4.5 2.73,7.61 1,12c1.73,4.39 6,7.5 11,7.5s9.27,-3.11 11,-7.5c-1.73,-4.39 -6,-7.5 -11,-7.5zM12,17c-2.76,0 -5,-2.24 -5,-5s2.24,-5 5,-5 5,2.24 5,5 -2.24,5 -5,5zM12,9c-1.66,0 -3,1.34 -3,3s1.34,3 3,3 3,-1.34 3,-3 -1.34,-3 -3,-3z")
+private val EyeOffIcon = svgIcon("Ocultar", "M12,7c2.76,0 5,2.24 5,5 0,0.65 -0.13,1.26 -0.36,1.83l2.92,2.92c1.51,-1.26 2.7,-2.89 3.43,-4.75 -1.73,-4.39 -6,-7.5 -11,-7.5 -1.4,0 -2.74,0.25 -3.98,0.7l2.16,2.16C10.74,7.13 11.35,7 12,7zM2,4.27l2.28,2.28 0.46,0.46C3.08,8.3 1.78,10.02 1,12c1.73,4.39 6,7.5 11,7.5 1.55,0 3.03,-0.3 4.38,-0.84l0.42,0.42L19.73,22 21,20.73 3.27,3 2,4.27zM7.53,9.8l1.55,1.55c-0.05,0.21 -0.08,0.43 -0.08,0.65 0,1.66 1.34,3 3,3 0.22,0 0.44,-0.03 0.65,-0.08l1.55,1.55c-0.67,0.33 -1.41,0.53 -2.2,0.53 -2.76,0 -5,-2.24 -5,-5 0,-0.79 0.2,-1.53 0.53,-2.2zM11.84,9.02l3.15,3.15 0.02,-0.16c0,-1.66 -1.34,-3 -3,-3l-0.17,0.01z")
+
+/** Alcancía (el ícono «Savings» de Material). */
+private val SavingsIcon = androidx.compose.ui.graphics.vector.ImageVector.Builder("Ahorros", 24.dp, 24.dp, 24f, 24f)
+    .addPath(
+        androidx.compose.ui.graphics.vector.PathParser().parsePathString(
+            "M19.83,7.5l-2.27,-2.27c0.07,-0.42 0.18,-0.81 0.32,-1.15C17.96,3.9 18,3.71 18,3.5C18,2.67 17.33,2 16.5,2c-1.64,0 -3.09,0.79 -4,2l-5,0C4.46,4 2,6.46 2,9.5S4.5,21 4.5,21l5.5,0l0,-2l2,0l0,2l5.5,0l1.68,-5.59L22,14.47L22,7.5L19.83,7.5zM13,9L8,9L8,7l5,0L13,9zM16,11c-0.55,0 -1,-0.45 -1,-1c0,-0.55 0.45,-1 1,-1s1,0.45 1,1C17,10.55 16.55,11 16,11z"
+        ).toNodes(),
+        fill = androidx.compose.ui.graphics.SolidColor(androidx.compose.ui.graphics.Color.Black),
+    ).build()
 
 private val MarketsIcon = androidx.compose.ui.graphics.vector.ImageVector.Builder("Mercados", 24.dp, 24.dp, 24f, 24f)
     .addPath(

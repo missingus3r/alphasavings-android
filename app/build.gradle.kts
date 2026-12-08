@@ -23,8 +23,8 @@ android {
         applicationId = "io.github.missingus3r.alphasavings"
         minSdk = 29
         targetSdk = 35
-        versionCode = 5
-        versionName = "0.4"
+        versionCode = 15
+        versionName = "0.6.1"
         ndk {
             abiFilters += "arm64-v8a"
             if (project.hasProperty("emu")) abiFilters += listOf("x86", "x86_64")

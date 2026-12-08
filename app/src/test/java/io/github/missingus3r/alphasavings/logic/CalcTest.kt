@@ -142,4 +142,68 @@ class CalcTest {
         assertEquals(110_000.0, g.saved, 0.01)
         assertEquals(0.0, Calc.yieldOf(acc("x", Currency.UYU), emptyList(), LocalDate.of(2027, 1, 1)).earned, 0.0)
     }
+
+    @Test fun correctionIsNotTheLastChange() {
+        val ms = listOf(
+            Movement("1", "a", 100.0, Movement.Kind.IN, 1, updatedAt = 1),
+            Movement("2", "a", 50.0, Movement.Kind.IN, 2, updatedAt = 2),
+            Movement("3", "a", -20.0, Movement.Kind.SET, 3, updatedAt = 3),
+        )
+        val c = Calc.lastChange("a", ms)!!
+        assertEquals("2", c.movement.id)
+        assertEquals(130.0, Calc.balance("a", ms), 1e-9)
+        assertNull(Calc.history("a", ms).first().percent)
+    }
+
+    @Test fun goalWithPercentGetsShareAfterEmergencyFund() {
+        val snap = Snapshot(
+            accounts = listOf(Account("a", "B", "1", Currency.UYU, 0, 0)),
+            movements = listOf(Movement("1", "a", 1000.0, Movement.Kind.IN, 1, updatedAt = 1)),
+            goals = listOf(Goal("g", "Viaje", 1000.0, Currency.UYU, "2030-01-01", null, 0, 0, percent = 25.0)),
+        )
+        val today = LocalDate.parse("2026-12-08")
+        // 20 % de fondo: el ingreso completa el fondo (200) y el resto va a la única meta (800).
+        assertEquals(200.0, Calc.emergency(snap, Currency.UYU, 40.0, today, 20.0), 1e-6)
+        assertEquals(800.0, Calc.goal(snap.goals[0], snap, 40.0, today, 20.0).saved, 1e-6)
+        assertEquals(25.0, Calc.assignedPercent(snap.goals), 1e-9)
+    }
+
+    private fun em(vararg ms: Movement) = Snapshot(
+        accounts = listOf(Account("a", "B", "1", Currency.UYU, 0, 0)), movements = ms.toList())
+
+    @Test fun emergencyWithdrawalOnlyLowersTheFund() {
+        val t = LocalDate.parse("2026-12-08")
+        val dep = Movement("1", "a", 1000.0, Movement.Kind.IN, 1, updatedAt = 1)
+        val fromFund = Movement("2", "a", -100.0, Movement.Kind.OUT, 2, updatedAt = 2, fromEmergency = true)
+        val s1 = em(dep, fromFund)
+        assertEquals(100.0, Calc.emergency(s1, Currency.UYU, 40.0, t, 20.0), 1e-9)
+        assertEquals(800.0, Calc.available(s1, Currency.UYU, 40.0, t, 20.0), 1e-9)
+        assertEquals(80.0, Calc.emergencyMissing(s1, Currency.UYU, 40.0, t, 20.0), 1e-9)   // objetivo 20 % de 900
+        // Un ingreso posterior repone el fondo primero.
+        val s2 = em(dep, fromFund, Movement("3", "a", 100.0, Movement.Kind.IN, 3, updatedAt = 3))
+        assertEquals(200.0, Calc.emergency(s2, Currency.UYU, 40.0, t, 20.0), 1e-9)
+        assertEquals(0.0, Calc.emergencyMissing(s2, Currency.UYU, 40.0, t, 20.0), 1e-9)
+    }
+
+    @Test fun generalWithdrawalLowersEverythingProportionally() {
+        val t = LocalDate.parse("2026-12-08")
+        val s = em(Movement("1", "a", 1000.0, Movement.Kind.IN, 1, updatedAt = 1),
+            Movement("2", "a", -100.0, Movement.Kind.OUT, 2, updatedAt = 2))
+        assertEquals(180.0, Calc.emergency(s, Currency.UYU, 40.0, t, 20.0), 1e-9)
+        assertEquals(720.0, Calc.available(s, Currency.UYU, 40.0, t, 20.0), 1e-9)
+    }
+
+    @Test fun goalQuotaComesBeforeRefillingTheFundAboveTheFloor() {
+        val jan = java.time.LocalDate.parse("2026-01-01").atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val snap = Snapshot(
+            accounts = listOf(Account("a", "B", "1", Currency.UYU, 0, 0)),
+            movements = listOf(Movement("1", "a", 1000.0, Movement.Kind.IN, jan, updatedAt = 1)),
+            goals = listOf(Goal("g", "Auto", 12000.0, Currency.UYU, "2027-01-01", null, 0, 0, order = 1, percent = 100.0)),
+        )
+        // Objetivo del fondo 200, piso 100: el ingreso pone 100 en el fondo y el resto en la cuota de la meta (~1.000/mes).
+        val a = Calc.allocate(snap, 40.0, 20.0, 50.0)
+        assertEquals(100.0, a.fund, 1e-6)
+        assertEquals(900.0, a.goals["g"]!!, 1e-6)
+        assertEquals(Calc.Split(900.0, 100.0), a.splits["1"])
+    }
 }

@@ -89,6 +89,8 @@ val PALETTES = listOf(
     Palette("vino", "Vino", c(0x240E16), c(0x351822), c(0xE85D75), c(0x7EE0B0), c(0xFF8A80)),
     Palette("atardecer", "Atardecer", c(0x1F1410), c(0x2D1D16), c(0xFF8A3D), c(0x9BD67E), c(0xFF6B6B)),
     Palette("contraste", "Alto contraste", c(0x000000), c(0x0D0D0D), c(0xFFE600), c(0x00E676), c(0xFF5252)),
+    // negro total (OLED): fondo y tarjetas negro puro, letras blancas, tarjetas con borde
+    Palette("negro", "Negro total", c(0x000000), c(0x000000), c(0xFFFFFF), c(0x00E676), c(0xFF5252)),
 )
 
 fun palette(key: String?) = PALETTES.find { it.key == key } ?: PALETTES.first { it.key == "oscuro" }

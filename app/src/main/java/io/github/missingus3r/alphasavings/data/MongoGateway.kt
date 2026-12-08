@@ -90,10 +90,19 @@ class MongoGateway(
         return try {
             val t0 = System.nanoTime()
             db.runCommand(Document("ping", 1))
-            Result.success((System.nanoTime() - t0) / 1_000_000)
+            val ms = (System.nanoTime() - t0) / 1_000_000
+            // El ping anda sin usuario: listar las colecciones sí pide permiso de lectura, así una
+            // URI sin usuario y contraseña no queda como "conectada".
+            db.runCommand(Document("listCollections", 1).append("nameOnly", true).append("authorizedCollections", true))
+            Result.success(ms)
         } catch (e: Exception) {
             noteFailure(e)
-            Result.failure(IllegalStateException(failure() ?: e.message.orEmpty()))
+            val msg = e.message.orEmpty()
+            Result.failure(IllegalStateException(
+                if ("Unauthorized" in msg || "requires authentication" in msg || "code 13" in msg)
+                    "conecta, pero falta el usuario y la contraseña (mongodb+srv://USUARIO:CONTRASEÑA@…)"
+                else failure() ?: msg,
+            ))
         }
     }
 

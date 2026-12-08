@@ -133,6 +133,33 @@ class Markets {
         }
     }
 
+    /**
+     * Precios para el gráfico según el rango (D1, W1, M1, M3, Y1, MAX). Binance: velas; Yahoo: el
+     * mismo rango con el intervalo que corresponde. Lista vacía si no hay datos.
+     */
+    suspend fun history(id: String, span: String = "D1"): List<Double> = kotlinx.coroutines.withContext(Dispatchers.IO) {
+        runCatching {
+            if (id.startsWith("bn:")) {
+                val (iv, n) = when (span) {
+                    "W1" -> "2h" to 84; "M1" -> "12h" to 60; "M3" -> "1d" to 90
+                    "Y1" -> "1d" to 365; "MAX" -> "1w" to 1000; else -> "15m" to 96
+                }
+                val body = get("https://api.binance.com/api/v3/klines?interval=$iv&limit=$n&symbol=" + id.removePrefix("bn:")) ?: return@runCatching emptyList()
+                json.parseToJsonElement(body).jsonArray.mapNotNull { it.jsonArray.getOrNull(4)?.jsonPrimitive?.contentOrNull?.toDoubleOrNull() }
+            } else {
+                val (range, iv) = when (span) {
+                    "W1" -> "5d" to "30m"; "M1" -> "1mo" to "1h"; "M3" -> "3mo" to "1d"
+                    "Y1" -> "1y" to "1d"; "MAX" -> "max" to "1wk"; else -> "1d" to "5m"
+                }
+                val sym = java.net.URLEncoder.encode(id.removePrefix("yf:"), "UTF-8")
+                val body = get("https://query1.finance.yahoo.com/v8/finance/chart/$sym?interval=$iv&range=$range") ?: return@runCatching emptyList()
+                val res = json.parseToJsonElement(body).jsonObject["chart"]!!.jsonObject["result"]!!.jsonArray[0].jsonObject
+                val close = res["indicators"]!!.jsonObject["quote"]!!.jsonArray[0].jsonObject["close"]!!.jsonArray
+                close.mapNotNull { it.jsonPrimitive.doubleOrNull }
+            }
+        }.getOrDefault(emptyList())
+    }
+
     private fun JsonObject.str(k: String) = this[k]?.jsonPrimitive?.contentOrNull
     private fun JsonObject.num(k: String) = this[k]?.jsonPrimitive?.let { it.doubleOrNull ?: it.contentOrNull?.toDoubleOrNull() }
 

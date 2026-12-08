@@ -105,7 +105,14 @@ fun SettingsScreen(app: App, p: Palette, pad: PaddingValues, onTheme: (String) -
                         color = p.muted, fontSize = 12.sp)
                 }
             }
-            Text("AlphaSavings ${BuildConfig.VERSION_NAME}", color = p.muted, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
+            Text("Acerca de", fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
+            FlatCard {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("AlphaSavings", fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                    Text("Versión ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", color = p.accentText, fontWeight = FontWeight.Bold)
+                    Text("Parte de AlphaSuite · Tiny Moon Labs", color = p.muted, fontSize = 13.sp)
+                }
+            }
         }
     }
 }

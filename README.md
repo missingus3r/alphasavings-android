@@ -23,6 +23,13 @@ usa [AlphaSavings de escritorio](https://github.com/missingus3r/alphasavings). P
 - **Mercados**: cripto (Binance), bolsa y metales (Yahoo Finance) en vivo, con el gramo de oro y plata en pesos.
 - **Ajustes**: 16 temas de colores planos (las letras salen solas en negro o blanco según el fondo, para que siempre contrasten), probar la conexión a la base y cambiar su dirección.
 - Responsive: en tablet o apaisado las tarjetas se acomodan en columnas.
+- **Ordenar** cuentas y metas arrastrando (⇅); en las metas, el orden es la **prioridad** (#1, #2…).
+- **Metas con %** de los ahorros y **reparto inteligente** de cada ingreso: primero la cuota del mes de cada meta por prioridad, después se repone el fondo de emergencia y el resto adelanta las metas (con un piso mínimo para el fondo).
+- **Fondo de emergencia** (% del total, sincronizado en la colección `ajustes`): un retiro general baja todo en proporción, uno "del fondo" baja solo el fondo.
+- **Corregir** montos o movimientos sin que cuenten como ingreso o retiro.
+- **Ojito** para ocultar montos, cuentas en vista **compacta** (dos por fila), metas, fondo y grupos de Mercados **plegables**.
+- **Mercados**: dólar y otras monedas, gráfico con rangos (24 h a Máx) que recuerda el último activo, y calculadora entre monedas, cripto y metales.
+- Tema **Negro total** (OLED) y la versión en Ajustes → Acerca de.
 
 ## Compilar
 
@@ -41,7 +48,7 @@ gradlew testDebugUnitTest         :: pruebas
 ```
 
 La URI también se puede cargar o cambiar desde la app (Ajustes → Base de datos); queda guardada solo en el teléfono.
-Siempre se usa la base `ahorros`, con las colecciones `cuentas`, `movimientos` y `metas`.
+Siempre se usa la base `ahorros`, con las colecciones `cuentas`, `movimientos`, `metas` y `ajustes`.
 
 ## Cómo sincroniza
 

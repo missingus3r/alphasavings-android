@@ -22,6 +22,7 @@ object Merge {
         accounts = lists(local.accounts, remote.accounts),
         movements = lists(local.movements, remote.movements),
         goals = lists(local.goals, remote.goals),
+        settings = lists(local.settings, remote.settings),
     )
 
     fun <T : Synced> toPush(merged: List<T>, remote: List<T>): List<T> {

@@ -52,9 +52,10 @@ class Sync(private val store: Store, private val gw: MongoGateway) {
                 val accounts = Coll(db.getCollection<Document>("cuentas"), Account.serializer())
                 val movements = Coll(db.getCollection<Document>("movimientos"), Movement.serializer())
                 val goals = Coll(db.getCollection<Document>("metas"), Goal.serializer())
+                val settings = Coll(db.getCollection<Document>("ajustes"), Settings.serializer())
 
-                val remote = Snapshot(accounts.all(), movements.all(), goals.all())
-                val unreadable = accounts.bad + movements.bad + goals.bad
+                val remote = Snapshot(accounts.all(), movements.all(), goals.all(), settings.all())
+                val unreadable = accounts.bad + movements.bad + goals.bad + settings.bad
                 // La mezcla se hace contra lo local de este momento: lo que se tocó mientras se
                 // bajaba no se pierde.
                 val merged = synchronized(store) {
@@ -64,6 +65,7 @@ class Sync(private val store: Store, private val gw: MongoGateway) {
                 accounts.push(Merge.toPush(merged.accounts, remote.accounts).filter { it.id !in unreadable })
                 movements.push(Merge.toPush(merged.movements, remote.movements).filter { it.id !in unreadable })
                 goals.push(Merge.toPush(merged.goals, remote.goals).filter { it.id !in unreadable })
+                settings.push(Merge.toPush(merged.settings, remote.settings).filter { it.id !in unreadable })
                 _state.value = SyncState.Ok(System.currentTimeMillis())
             } catch (e: CancellationException) {
                 _state.value = SyncState.Idle
@@ -71,8 +73,11 @@ class Sync(private val store: Store, private val gw: MongoGateway) {
             } catch (e: Throwable) {
                 gw.noteFailure(e)
                 System.err.println("[Sync] $e")
+                val raw = e.message.orEmpty()
+                val unauthorized = "Unauthorized" in raw || "requires authentication" in raw
                 _state.value = SyncState.Failed(
-                    (gw.state.value as? MongoState.Failed)?.reason ?: e.message ?: e.javaClass.simpleName,
+                    if (unauthorized) "falta el usuario y la contraseña en la URI (Ajustes)"
+                    else (gw.state.value as? MongoState.Failed)?.reason ?: e.message ?: e.javaClass.simpleName,
                     System.currentTimeMillis(),
                 )
             }

@@ -1,8 +1,16 @@
 package io.github.missingus3r.alphasavings.ui
 
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.material3.Surface
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -113,8 +121,11 @@ fun AccountDialog(
     val yields = kind != Account.Kind.SAVINGS
     val valid = bank.isNotBlank() && (!yields || rate != null) && (kind != Account.Kind.TERM || end > start)
 
+    TrackModal()
+
     AlertDialog(
         onDismissRequest = onDismiss,
+        modifier = Modifier.modalBorder(),
         containerColor = p.card,
         title = { Text(if (account == null) "Nueva cuenta" else "Editar cuenta") },
         text = {
@@ -167,13 +178,14 @@ fun AccountDialog(
 
 @Composable
 fun MoveDialog(
-    account: Account, initial: MoveMode, balance: Double,
-    onDismiss: () -> Unit, onSave: (Double, Movement.Kind, String) -> Unit,
+    account: Account, initial: MoveMode, balance: Double, hasEmergency: Boolean,
+    onDismiss: () -> Unit, onSave: (Double, Movement.Kind, String, Boolean) -> Unit,
 ) {
     val p = LocalPalette.current
     var mode by remember { mutableStateOf(initial) }
     var text by remember { mutableStateOf("") }
     var note by remember { mutableStateOf("") }
+    var fromEmergency by remember { mutableStateOf(false) }
     val value = Calc.parseAmount(text)?.takeIf { it >= 0 }
     // Lo que se guarda: con signo; al fijar saldo, la diferencia con el saldo de hoy.
     val delta = value?.let {
@@ -185,8 +197,11 @@ fun MoveDialog(
     }
     val c = account.currency
 
+    TrackModal()
+
     AlertDialog(
         onDismissRequest = onDismiss,
+        modifier = Modifier.modalBorder(),
         containerColor = p.card,
         title = { Text(account.bank) },
         text = {
@@ -200,16 +215,31 @@ fun MoveDialog(
                     }
                 }
                 Text("Saldo actual: " + Calc.money(balance, c), color = p.muted, fontSize = 14.sp)
+                if (mode == MoveMode.SET) Text("Corrige el saldo sin contarlo como ingreso ni retiro.", color = p.muted, fontSize = 13.sp)
                 OutlinedTextField(text, { text = it },
-                    label = { Text(if (mode == MoveMode.SET) "Saldo nuevo (${c.symbol})" else "Monto (${c.symbol})") },
+                    label = { Text(if (mode == MoveMode.SET) "Saldo correcto (${c.symbol})" else "Monto (${c.symbol})") },
                     singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(note, { note = it }, label = { Text("Nota (opcional)") }, singleLine = true,
                     modifier = Modifier.fillMaxWidth())
+                if (mode == MoveMode.OUT && hasEmergency) {
+                    Text("¿De dónde sale?", color = p.muted, fontSize = 14.sp)
+                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                        listOf(false to "General", true to "Fondo de emergencia").forEachIndexed { i, (v, label) ->
+                            SegmentedButton(selected = fromEmergency == v, onClick = { fromEmergency = v },
+                                shape = SegmentedButtonDefaults.itemShape(i, 2), icon = {}, colors = segColors()) {
+                                Text(label, fontSize = 13.sp, maxLines = 1)
+                            }
+                        }
+                    }
+                    Text(if (fromEmergency) "Baja solo el fondo; las metas quedan igual. Los próximos ingresos lo reponen primero."
+                        else "Baja todo en proporción: el fondo y lo que va a las metas.", color = p.muted, fontSize = 13.sp)
+                }
                 if (delta != null && delta != 0.0) {
                     val after = balance + delta
                     val pct = if (kotlin.math.abs(balance) < 0.005) "" else "  (" + Calc.percent(delta / balance * 100) + ")"
-                    Text(Calc.signedMoney(delta, c) + pct, color = if (delta >= 0) p.up else p.down, fontWeight = FontWeight.Bold)
+                    if (mode == MoveMode.SET) Text("Corrección de " + Calc.signedMoney(delta, c), color = p.muted, fontWeight = FontWeight.Bold)
+                    else Text(Calc.signedMoney(delta, c) + pct, color = if (delta >= 0) p.up else p.down, fontWeight = FontWeight.Bold)
                     Text("Queda en " + Calc.money(after, c), color = p.muted, fontSize = 14.sp)
                 }
             }
@@ -217,7 +247,7 @@ fun MoveDialog(
         confirmButton = {
             TextButton(enabled = delta != null && delta != 0.0, onClick = {
                 val kind = when (mode) { MoveMode.IN -> Movement.Kind.IN; MoveMode.OUT -> Movement.Kind.OUT; MoveMode.SET -> Movement.Kind.SET }
-                onSave(delta!!, kind, note)
+                onSave(delta!!, kind, note, mode == MoveMode.OUT && fromEmergency)
             }) { Text("Guardar") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
@@ -228,8 +258,9 @@ fun MoveDialog(
 @Composable
 fun GoalDialog(
     goal: Goal?, accounts: List<Account>, rate: Double,
+    goalCount: Int, otherPercent: Double, available: (Currency) -> Double,
     onDismiss: () -> Unit,
-    onSave: (String, Double, Currency, String, String?) -> Unit,
+    onSave: (String, Double, Currency, String, String?, Int, Double?) -> Unit,
     onDelete: () -> Unit,
 ) {
     val p = LocalPalette.current
@@ -239,10 +270,19 @@ fun GoalDialog(
     var deadline by remember { mutableStateOf(goal?.deadline ?: LocalDate.now().plusMonths(6).toString()) }
     var accountId by remember { mutableStateOf(goal?.accountId) }
     var confirmDelete by remember { mutableStateOf(false) }
+    val maxPrio = if (goal == null) goalCount + 1 else goalCount
+    var prioText by remember { mutableStateOf((goal?.order ?: maxPrio).coerceIn(1, maxPrio).toString()) }
+    var pctText by remember { mutableStateOf(goal?.percent?.let { Calc.number(it) } ?: "") }
     val target = Calc.parseAmount(text)?.takeIf { it > 0 }
+    val prio = prioText.toIntOrNull()?.takeIf { it in 1..maxPrio }
+    val pct = Calc.parseAmount(pctText)?.takeIf { it in 0.0..100.0 }
+    val pctOk = pctText.isBlank() || pct != null
+
+    TrackModal()
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        modifier = Modifier.modalBorder(),
         containerColor = p.card,
         title = { Text(if (goal == null) "Nueva meta" else "Editar meta") },
         text = {
@@ -257,8 +297,22 @@ fun GoalDialog(
                     Text("= " + Calc.money(Calc.convert(target, currency, o, rate), o) + " al dólar de hoy", color = p.muted, fontSize = 14.sp)
                 }
                 DateField("Fecha límite", deadline, allowPast = false) { deadline = it }
-                Text("Cuenta con la que ahorrás", color = p.muted, fontSize = 14.sp)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedTextField(prioText, { prioText = it.filter(Char::isDigit) }, singleLine = true,
+                    label = { Text("Prioridad (1 a $maxPrio)") }, isError = prio == null,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(pctText, { pctText = it }, singleLine = true, isError = !pctOk,
+                    label = { Text("% de los ahorros para esta meta (opcional)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
+                if (pct != null) {
+                    val total = otherPercent + pct
+                    Text("Le tocan " + Calc.money(available(currency) * pct / 100, currency) + " de lo que tenés hoy" +
+                        " · entre todas las metas: ${Calc.number(total)} %",
+                        color = if (total > 100.005) p.down else p.muted, fontSize = 13.sp)
+                } else {
+                    Text("Sin porcentaje, la meta cuenta todo lo de la cuenta elegida.", color = p.muted, fontSize = 13.sp)
+                }
+                if (pct == null) Text("Cuenta con la que ahorrás", color = p.muted, fontSize = 14.sp)
+                if (pct == null) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     (listOf<Account?>(null) + accounts).forEach { a ->
                         val sel = a?.id == accountId
                         Text(a?.bank?.let { "$it (${a.currency.symbol})" } ?: "Todas", fontSize = 13.sp,
@@ -274,8 +328,8 @@ fun GoalDialog(
             }
         },
         confirmButton = {
-            TextButton(enabled = name.isNotBlank() && target != null, onClick = {
-                onSave(name.trim(), target!!, currency, deadline, accountId)
+            TextButton(enabled = name.isNotBlank() && target != null && prio != null && pctOk, onClick = {
+                onSave(name.trim(), target!!, currency, deadline, if (pct != null) null else accountId, prio!!, pct)
             }) { Text("Guardar") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
@@ -303,6 +357,7 @@ fun DateField(label: String, value: String, allowPast: Boolean, onChange: (Strin
                     !Instant.ofEpochMilli(utcTimeMillis).atZone(ZoneOffset.UTC).toLocalDate().isBefore(LocalDate.now())
             },
         )
+        TrackModal()
         DatePickerDialog(
             onDismissRequest = { picking = false },
             confirmButton = {
@@ -318,8 +373,10 @@ fun DateField(label: String, value: String, allowPast: Boolean, onChange: (Strin
 
 @Composable
 fun Confirm(text: String, onYes: () -> Unit, onNo: () -> Unit) {
+    TrackModal()
     AlertDialog(
         onDismissRequest = onNo,
+        modifier = Modifier.modalBorder(),
         containerColor = LocalPalette.current.card,
         text = { Text(text) },
         confirmButton = { TextButton(onClick = onYes) { Text("Borrar", color = LocalPalette.current.down) } },
@@ -332,7 +389,9 @@ fun Confirm(text: String, onYes: () -> Unit, onNo: () -> Unit) {
 fun DetailSheet(
     account: Account, movements: List<Movement>, today: LocalDate,
     onDismiss: () -> Unit, onEdit: () -> Unit, onMove: (MoveMode) -> Unit,
+    onEditMovement: (Movement) -> Unit,
     onDeleteMovement: (String) -> Unit, onDeleteAccount: () -> Unit,
+    splits: Map<String, Calc.Split> = emptyMap(),
 ) {
     val p = LocalPalette.current
     val ctx = LocalContext.current
@@ -340,6 +399,8 @@ fun DetailSheet(
     val history = Calc.history(account.id, movements)
     var confirmAccount by remember { mutableStateOf(false) }
     var confirmMove by remember { mutableStateOf<Movement?>(null) }
+
+    TrackModal()
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = p.bg) {
@@ -355,31 +416,38 @@ fun DetailSheet(
                         modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { copy(ctx, account.number) }.padding(vertical = 6.dp))
                 }
                 val y = Calc.yieldOf(account, movements, today)
-                Text(Calc.money(y.value, c), fontSize = 30.sp, fontWeight = FontWeight.Bold)
+                Text(secretMoney(y.value, c), fontSize = 30.sp, fontWeight = FontWeight.Bold)
                 YieldLines(account, y)
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     PillButton("+ Ingresar", p.up, Modifier.weight(1f)) { onMove(MoveMode.IN) }
                     PillButton("− Sacar", p.down, Modifier.weight(1f)) { onMove(MoveMode.OUT) }
-                    PillButton("Fijar saldo", p.accent, Modifier.weight(1f)) { onMove(MoveMode.SET) }
+                    PillButton("Corregir", p.accent, Modifier.weight(1f)) { onMove(MoveMode.SET) }
                 }
                 Spacer(Modifier.height(12.dp))
                 Text("Movimientos", fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                Text("Tocá uno para corregir el monto o la nota.", color = p.muted, fontSize = 13.sp)
                 if (history.isEmpty()) Text("Todavía no hay.", color = p.muted)
             }
             items(history, key = { it.movement.id }) { ch ->
                 val m = ch.movement
-                FlatCard {
+                val fix = m.kind == Movement.Kind.SET
+                val tone = if (fix) p.muted else if (m.amount >= 0) p.up else p.down
+                FlatCard(onClick = { onEditMovement(m) }) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(8.dp).clip(CircleShape).background(if (m.amount >= 0) p.up else p.down))
+                        Box(Modifier.size(8.dp).clip(CircleShape).background(tone))
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
                             val pct = ch.percent?.let { "  " + Calc.percent(it) } ?: ""
-                            Text(Calc.signedMoney(m.amount, c) + pct, fontWeight = FontWeight.Bold,
-                                color = if (m.amount >= 0) p.up else p.down)
+                            Text(secretSigned(m.amount, c) + pct, fontWeight = FontWeight.Bold, color = tone)
                             val date = Instant.ofEpochMilli(m.at).atZone(ZoneId.systemDefault()).toLocalDate().format(DATE)
-                            val kind = when (m.kind) { Movement.Kind.IN -> "Ingreso"; Movement.Kind.OUT -> "Retiro"; Movement.Kind.SET -> "Ajuste de saldo" }
-                            Text("$date · $kind" + (if (m.note.isNotBlank()) " · ${m.note}" else ""), color = p.muted, fontSize = 13.sp)
+                            val kind = when (m.kind) { Movement.Kind.IN -> "Ingreso"; Movement.Kind.OUT -> "Retiro"; Movement.Kind.SET -> "Corrección" }
+                            Text("$date · $kind" + (if (m.fromEmergency) " · del fondo de emergencia" else "") +
+                                (if (m.note.isNotBlank()) " · ${m.note}" else ""), color = p.muted, fontSize = 13.sp)
+                            splits[m.id]?.takeIf { it.toFund > 0.5 || it.toGoals > 0.5 }?.let { sp ->
+                                Text("→ " + secretMoney(sp.toGoals, Currency.UYU) + " a metas · " + secretMoney(sp.toFund, Currency.UYU) + " al fondo",
+                                    color = p.accentText, fontSize = 12.sp)
+                            }
                         }
                         IconButton(onClick = { confirmMove = m }) { Icon(Icons.Default.Close, "Borrar", tint = p.muted) }
                     }
@@ -396,7 +464,7 @@ fun DetailSheet(
 
     if (confirmAccount) Confirm("¿Borrar ${account.bank} y todos sus movimientos?", onYes = onDeleteAccount, onNo = { confirmAccount = false })
     confirmMove?.let { m ->
-        Confirm("¿Borrar el movimiento de ${Calc.signedMoney(m.amount, c)}?",
+        Confirm("¿Borrar el movimiento de ${secretSigned(m.amount, c)}?",
             onYes = { onDeleteMovement(m.id); confirmMove = null }, onNo = { confirmMove = null })
     }
 }
@@ -420,3 +488,173 @@ fun ThemeGrid(current: String, onPick: (String) -> Unit) {
         }
     }
 }
+
+
+/** Corrige un movimiento ya cargado: cambia el monto o la nota sin sumar otro movimiento. */
+@Composable
+fun EditMovementDialog(account: Account, m: Movement, onDismiss: () -> Unit, onSave: (Double, String) -> Unit) {
+    val p = LocalPalette.current
+    val c = account.currency
+    var text by remember { mutableStateOf(Calc.number(kotlin.math.abs(m.amount))) }
+    var note by remember { mutableStateOf(m.note) }
+    val value = Calc.parseAmount(text)?.takeIf { it >= 0 }
+    // Ingreso positivo, retiro negativo; una corrección conserva el signo que tenía.
+    val signed = value?.let { if (m.amount < 0) -it else it }
+    val label = when (m.kind) { Movement.Kind.IN -> "Ingreso"; Movement.Kind.OUT -> "Retiro"; Movement.Kind.SET -> "Corrección" }
+    TrackModal()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.modalBorder(),
+        containerColor = p.card,
+        title = { Text("Editar $label".lowercase().replaceFirstChar { it.uppercase() }) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Antes: " + Calc.signedMoney(m.amount, c), color = p.muted, fontSize = 14.sp)
+                OutlinedTextField(text, { text = it }, label = { Text("Monto (${c.symbol})") }, singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(note, { note = it }, label = { Text("Nota") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Text("Se corrige este movimiento: no se agrega un ingreso ni un retiro nuevo.", color = p.muted, fontSize = 13.sp)
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = signed != null && signed != 0.0, onClick = { onSave(signed!!, note) }) { Text("Guardar") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
+    )
+}
+
+/** Porcentaje del total que se aparta como fondo de emergencia. */
+@Composable
+fun EmergencyDialog(current: Double, currentFloor: Double, totalUyu: Double, onDismiss: () -> Unit, onSave: (Double, Double) -> Unit) {
+    val p = LocalPalette.current
+    var text by remember { mutableStateOf(if (current > 0) Calc.number(current) else "") }
+    var floorText by remember { mutableStateOf(Calc.number(currentFloor)) }
+    val pct = (if (text.isBlank()) 0.0 else Calc.parseAmount(text))?.takeIf { it in 0.0..100.0 }
+    val floor = Calc.parseAmount(floorText)?.takeIf { it in 0.0..100.0 }
+    TrackModal()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.modalBorder(),
+        containerColor = p.card,
+        title = { Text("Fondo de emergencia") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Qué parte de tus ahorros queda apartada para emergencias. Se sincroniza con Mongo.",
+                    color = p.muted, fontSize = 14.sp)
+                OutlinedTextField(text, { text = it }, label = { Text("Porcentaje (%)") }, singleLine = true, isError = pct == null,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
+                FlowRow10(listOf(0.0, 10.0, 20.0, 30.0, 50.0)) { text = if (it == 0.0) "" else Calc.number(it) }
+                if (pct != null) Text("= " + Calc.money(totalUyu * pct / 100, Currency.UYU), fontWeight = FontWeight.Bold)
+                OutlinedTextField(floorText, { floorText = it }, label = { Text("Piso mínimo (% del fondo)") }, singleLine = true,
+                    isError = floor == null, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth())
+                Text("Cada ingreso cubre primero la cuota del mes de las metas (por prioridad); lo que sobra repone el fondo. " +
+                    "Si el fondo queda por debajo del piso, se repone eso antes.", color = p.muted, fontSize = 13.sp)
+            }
+        },
+        confirmButton = { TextButton(enabled = pct != null && floor != null, onClick = { onSave(pct!!, floor!!) }) { Text("Guardar") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun FlowRow10(values: List<Double>, onPick: (Double) -> Unit) {
+    val p = LocalPalette.current
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        values.forEach { v ->
+            Text("${Calc.number(v)} %", fontSize = 13.sp, color = p.text,
+                modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(p.muted.copy(alpha = 0.15f))
+                    .clickable { onPick(v) }.padding(horizontal = 10.dp, vertical = 6.dp))
+        }
+    }
+}
+
+/**
+ * Lista para reordenar arrastrando desde la manija (≡). `numbered` muestra la posición como
+ * prioridad (#1, #2…). Devuelve los ids en el orden nuevo.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ReorderSheet(title: String, items: List<Pair<String, String>>, numbered: Boolean, onDismiss: () -> Unit, onDone: (List<String>) -> Unit) {
+    val p = LocalPalette.current
+    val list = remember { androidx.compose.runtime.mutableStateListOf<Pair<String, String>>().apply { addAll(items) } }
+    var dragging by remember { mutableStateOf<String?>(null) }
+    var offset by remember { mutableStateOf(0f) }
+    val rowPx = with(androidx.compose.ui.platform.LocalDensity.current) { 64.dp.toPx() }
+
+    TrackModal()
+
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = p.bg, sheetGesturesEnabled = false) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp)) {
+            Text(title, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Text("Mantené apretada la manija ≡ y arrastrá.", color = p.muted, fontSize = 13.sp, modifier = Modifier.padding(bottom = 8.dp))
+            list.forEachIndexed { i, (id, label) ->
+              // key: la fila arrastrada conserva su identidad (y el gesto) aunque cambie de lugar.
+              androidx.compose.runtime.key(id) {
+                val isDragged = id == dragging
+                Box(
+                    Modifier.fillMaxWidth().height(64.dp)
+                        .zIndex(if (isDragged) 1f else 0f)
+                        .graphicsLayer { translationY = if (isDragged) offset else 0f }
+                        .padding(vertical = 4.dp),
+                ) {
+                    Surface(color = if (isDragged) p.accent else p.card, shape = RoundedCornerShape(12.dp),
+                        border = if (p.card == p.bg) androidx.compose.foundation.BorderStroke(1.dp, p.muted.copy(alpha = 0.5f)) else null,
+                        modifier = Modifier.fillMaxSize()) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 12.dp)) {
+                            if (numbered) Text("#${i + 1}", fontWeight = FontWeight.Bold, color = if (isDragged) p.onAccent else p.accentText,
+                                modifier = Modifier.width(40.dp))
+                            Text(label, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                color = if (isDragged) p.onAccent else p.text, modifier = Modifier.weight(1f))
+                            Text("≡", fontSize = 26.sp, color = if (isDragged) p.onAccent else p.muted,
+                                modifier = Modifier.padding(start = 8.dp)
+                                    .pointerInput(id) {
+                                        detectDragGesturesAfterLongPress(
+                                            onDragStart = { dragging = id; offset = 0f },
+                                            onDragEnd = { dragging = null; offset = 0f },
+                                            onDragCancel = { dragging = null; offset = 0f },
+                                        ) { change, amount ->
+                                            change.consume()
+                                            offset += amount.y
+                                            val from = list.indexOfFirst { it.first == id }
+                                            val to = (from + (offset / rowPx).toInt()).coerceIn(0, list.lastIndex)
+                                            if (to != from) {
+                                                list.add(to, list.removeAt(from))
+                                                offset -= (to - from) * rowPx
+                                            }
+                                        }
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp))
+                        }
+                    }
+                }
+              }
+            }
+            Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = onDismiss) { Text("Cancelar") }
+                TextButton(onClick = { onDone(list.map { it.first }) }) { Text("Listo") }
+            }
+        }
+    }
+}
+
+
+/** Cuántos diálogos u hojas hay abiertos: con alguno, el fondo de la app se desenfoca. */
+object Modal {
+    var count by mutableStateOf(0)
+}
+
+@Composable
+fun TrackModal() {
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        Modal.count++
+        onDispose { Modal.count-- }
+    }
+}
+
+/** Borde fino de los diálogos (la forma por defecto de Material 3 es de 28 dp). */
+@Composable
+fun Modifier.modalBorder(): Modifier =
+    this.border(1.dp, LocalPalette.current.muted.copy(alpha = 0.55f), RoundedCornerShape(28.dp))

@@ -51,10 +51,13 @@ object Calc {
 
     fun balance(accountId: String, ms: List<Movement>): Double = live(ms, accountId).sumOf { it.amount }
 
+    /** El último ingreso o retiro: los ajustes de saldo son correcciones y no cuentan. */
     fun lastChange(accountId: String, ms: List<Movement>): Change? {
         val list = live(ms, accountId)
-        val last = list.lastOrNull() ?: return null
-        val before = list.dropLast(1).sumOf { it.amount }
+        val idx = list.indexOfLast { it.kind != Movement.Kind.SET }
+        if (idx < 0) return null
+        val last = list[idx]
+        val before = list.take(idx).sumOf { it.amount }
         val pct = if (abs(before) < 0.005) null else last.amount / before * 100
         return Change(last, before, pct)
     }
@@ -63,7 +66,7 @@ object Calc {
     fun history(accountId: String, ms: List<Movement>): List<Change> {
         var before = 0.0
         return live(ms, accountId).map { m ->
-            val c = Change(m, before, if (abs(before) < 0.005) null else m.amount / before * 100)
+            val c = Change(m, before, if (abs(before) < 0.005 || m.kind == Movement.Kind.SET) null else m.amount / before * 100)
             before += m.amount
             c
         }.reversed()
@@ -118,8 +121,132 @@ object Calc {
      * cuotas se recalculan solas a medida que pasa el tiempo. Con menos de un mes (o vencida) la
      * cuota es todo lo que falta.
      */
-    fun goal(g: Goal, snap: Snapshot, rate: Double, today: LocalDate): GoalStatus {
-        val saved = total(snap, g.currency, rate, today, g.accountId)
+    /** Piso del fondo, en % de su objetivo: por debajo, cada ingreso lo repone antes que a las metas. */
+    @Volatile var floorPct: Double = 50.0
+
+    /** Cómo se repartió un ingreso: a metas (cuota del mes y excedente) y al fondo. En pesos. */
+    data class Split(val toGoals: Double, val toFund: Double)
+
+    /** Resultado del reparto: el fondo, lo de cada meta (en pesos) y cómo se repartió cada ingreso. */
+    data class Allocation(val fund: Double, val goals: Map<String, Double>, val splits: Map<String, Split>)
+
+    /** Metas que entran en el reparto: las que tienen un % de los ahorros asignado. */
+    private fun pooled(snap: Snapshot) = snap.goals.filter { !it.deleted && it.percent != null }
+        .sortedWith(compareBy({ it.order ?: Int.MAX_VALUE }, { it.deadline }))
+
+    /**
+     * Reparto inteligente, recorriendo la historia en orden. Cada ingreso:
+     *  1. si el fondo está por debajo del piso (`floorPct` % de su objetivo), lo repone hasta el piso;
+     *  2. cubre la cuota del mes de cada meta, por prioridad (#1 primero);
+     *  3. lo que sobra repone el fondo hasta su objetivo (`pct` % del total);
+     *  4. el resto adelanta las metas, según su % (o en partes iguales si ninguna tiene).
+     * Un retiro general baja fondo y metas en proporción; uno «del fondo», solo el fondo.
+     * Todo en pesos al dólar de hoy.
+     */
+    fun allocate(snap: Snapshot, rate: Double, pct: Double, floor: Double = floorPct): Allocation {
+        val cur = snap.accounts.filter { !it.deleted }.associate { it.id to it.currency }
+        val goals = pooled(snap)
+        val pctF = pct.coerceIn(0.0, 100.0) / 100
+        val floorF = floor.coerceIn(0.0, 100.0) / 100
+        var fund = 0.0
+        val g = goals.associate { it.id to 0.0 }.toMutableMap()
+        var loose = 0.0                     // plata que no es del fondo ni de ninguna meta
+        var total = 0.0
+        val given = mutableMapOf<String, Double>()   // cuota ya cubierta este mes, por meta
+        var month = ""
+        val splits = mutableMapOf<String, Split>()
+        val weights = goals.map { it.percent ?: 0.0 }.let { w -> if (w.sum() <= 0) List(goals.size) { 1.0 } else w }
+        val wSum = weights.sum()
+
+        fun takeProportional(x: Double) {
+            val pool = fund + g.values.sum() + loose
+            if (pool <= 0) return
+            val f = (x / pool).coerceAtMost(1.0)
+            fund -= fund * f; loose -= loose * f
+            g.keys.forEach { g[it] = g[it]!! * (1 - f) }
+        }
+
+        snap.movements.filter { !it.deleted && cur.containsKey(it.accountId) }
+            .sortedWith(compareBy({ it.at }, { it.updatedAt }))
+            .forEach { m ->
+                val v = convert(m.amount, cur[m.accountId]!!, Currency.UYU, rate)
+                val day = java.time.Instant.ofEpochMilli(m.at).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+                val ym = day.toString().take(7)
+                if (ym != month) { month = ym; given.clear() }
+                when {
+                    m.kind == Movement.Kind.IN && v > 0 -> {
+                        total += v
+                        var r = v
+                        val target = total * pctF
+                        var toFund = 0.0
+                        var toGoals = 0.0
+                        // 1. piso del fondo
+                        val toFloor = minOf(r, max(0.0, target * floorF - fund))
+                        fund += toFloor; toFund += toFloor; r -= toFloor
+                        // 2. cuota del mes por prioridad
+                        for (goal in goals) {
+                            if (r <= 0) break
+                            val tgt = convert(goal.target, goal.currency, Currency.UYU, rate)
+                            val deadline = runCatching { LocalDate.parse(goal.deadline) }.getOrDefault(day)
+                            val months = max(1.0, ChronoUnit.DAYS.between(day, deadline) / DAYS_PER_MONTH)
+                            val quota = max(0.0, tgt - g[goal.id]!!) / months
+                            val need = max(0.0, quota - (given[goal.id] ?: 0.0))
+                            val x = minOf(r, need)
+                            g[goal.id] = g[goal.id]!! + x; given[goal.id] = (given[goal.id] ?: 0.0) + x
+                            toGoals += x; r -= x
+                        }
+                        // 3. completar el fondo
+                        val toTarget = minOf(r, max(0.0, target - fund))
+                        fund += toTarget; toFund += toTarget; r -= toTarget
+                        // 4. adelantar metas
+                        if (r > 0) {
+                            if (goals.isEmpty()) loose += r
+                            else goals.forEachIndexed { i, goal -> g[goal.id] = g[goal.id]!! + r * weights[i] / wSum }
+                            if (goals.isNotEmpty()) toGoals += r
+                        }
+                        splits[m.id] = Split(toGoals, toFund)
+                    }
+                    m.kind == Movement.Kind.OUT && m.fromEmergency -> {
+                        val x = -v
+                        total -= x
+                        val fromFund = minOf(x, fund)
+                        fund -= fromFund
+                        if (x > fromFund) takeProportional(x - fromFund)
+                    }
+                    v < 0 -> { total += v; takeProportional(-v) }          // retiro general o corrección a la baja
+                    v > 0 -> { total += v; loose += v }                     // corrección hacia arriba: no es un ingreso
+                }
+            }
+        return Allocation(max(0.0, fund), g, splits)
+    }
+
+    /** Fondo de emergencia hoy (no más que el total), en `to`. */
+    fun emergency(snap: Snapshot, to: Currency, rate: Double, today: LocalDate, pct: Double): Double {
+        if (pct <= 0) return 0.0
+        val fundUyu = minOf(allocate(snap, rate, pct).fund, total(snap, Currency.UYU, rate, today))
+        return convert(fundUyu, Currency.UYU, to, rate)
+    }
+
+    /** Cuánto le falta al fondo para llegar a su objetivo (`pct` % del total). */
+    fun emergencyMissing(snap: Snapshot, to: Currency, rate: Double, today: LocalDate, pct: Double): Double {
+        if (pct <= 0) return 0.0
+        val target = total(snap, to, rate, today) * pct.coerceIn(0.0, 100.0) / 100
+        return max(0.0, target - emergency(snap, to, rate, today, pct))
+    }
+
+    /** Lo que queda para las metas después de apartar el fondo de emergencia. */
+    fun available(snap: Snapshot, to: Currency, rate: Double, today: LocalDate, emergencyPct: Double): Double =
+        total(snap, to, rate, today) - emergency(snap, to, rate, today, emergencyPct)
+
+    /** Suma de los porcentajes asignados a metas vivas (para avisar si pasa de 100). */
+    fun assignedPercent(goals: List<Goal>): Double = goals.filter { !it.deleted }.sumOf { it.percent ?: 0.0 }
+
+    fun goal(g: Goal, snap: Snapshot, rate: Double, today: LocalDate, emergencyPct: Double = 0.0): GoalStatus {
+        // Con porcentaje: la parte de los ahorros disponibles que le toca. Sin porcentaje: como antes,
+        // todo lo de su cuenta (o de todas).
+        // Con %: lo que le tocó en el reparto. Sin %: todo lo de su cuenta (o de todas), como antes.
+        val saved = if (g.percent != null) convert(allocate(snap, rate, emergencyPct).goals[g.id] ?: 0.0, Currency.UYU, g.currency, rate)
+            else total(snap, g.currency, rate, today, g.accountId)
         val remaining = max(0.0, g.target - saved)
         val deadline = runCatching { LocalDate.parse(g.deadline) }.getOrDefault(today)
         val days = ChronoUnit.DAYS.between(today, deadline)
