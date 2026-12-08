@@ -137,7 +137,7 @@ fun AhorrosScreen(app: App, p: Palette, onTheme: (String) -> Unit) {
                                 selected = tab == t, onClick = { tab = t },
                                 icon = { Icon(t.icon(), null) }, label = { Text(t.label) },
                                 colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = p.onAccent, indicatorColor = p.accent, selectedTextColor = p.accent,
+                                    selectedIconColor = p.onAccent, indicatorColor = p.accent, selectedTextColor = p.accentText,
                                     unselectedIconColor = p.muted, unselectedTextColor = p.muted,
                                 ),
                             )
@@ -288,7 +288,7 @@ private fun GoalCard(s: io.github.missingus3r.alphasavings.logic.GoalStatus, acc
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(g.name, fontWeight = FontWeight.Bold, fontSize = 17.sp, modifier = Modifier.weight(1f),
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("${(s.progress * 100).toInt()} %", fontWeight = FontWeight.Bold, color = p.accent)
+                Text("${(s.progress * 100).toInt()} %", fontWeight = FontWeight.Bold, color = p.accentText)
             }
             Text(both(g.target), fontSize = 14.sp)
             Text("Para el $deadline · ${Calc.timeLeft(s.daysLeft)}" + (account?.let { " · solo ${it.bank}" } ?: ""),
@@ -344,7 +344,7 @@ private fun AccountCard(a: Account, snap: Snapshot, today: LocalDate, onOpen: ()
                     modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { copy(ctx, a.number) }.padding(vertical = 4.dp)) {
                     Text(a.number, color = p.muted, fontSize = 14.sp)
                     Spacer(Modifier.width(8.dp))
-                    Text("Copiar", color = p.accent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Text("Copiar", color = p.accentText, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 }
             }
             Spacer(Modifier.height(6.dp))
@@ -381,7 +381,7 @@ fun YieldLines(a: Account, y: io.github.missingus3r.alphasavings.logic.Yield) {
         val left = y.daysToEnd?.let { if (it > 0) "en $it ${if (it == 1L) "día" else "días"}" else "vencido" } ?: ""
         Text("Interés ganado ${Calc.signedMoney(y.earned, c)} · al vencer ${Calc.signedMoney(y.atMaturity ?: 0.0, c)}",
             color = p.up, fontSize = 13.sp)
-        Text("Vence el $end ($left)", color = if ((y.daysToEnd ?: 1) <= 0) p.accent else p.muted, fontSize = 13.sp)
+        Text("Vence el $end ($left)", color = if ((y.daysToEnd ?: 1) <= 0) p.accentText else p.muted, fontSize = 13.sp)
     } else {
         Text("Ganancia estimada ${Calc.signedMoney(y.earned, c)}", color = p.up, fontSize = 13.sp)
     }
@@ -396,9 +396,9 @@ fun CurrencyTag(c: Currency) {
 
 @Composable
 fun PillButton(text: String, color: Color, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    Box(modifier.clip(RoundedCornerShape(12.dp)).background(color.copy(alpha = 0.14f)).clickable(onClick = onClick)
+    Box(modifier.clip(RoundedCornerShape(12.dp)).background(color).clickable(onClick = onClick)
         .padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
-        Text(text, color = color, fontWeight = FontWeight.Bold)
+        Text(text, color = onColor(color), fontWeight = FontWeight.Bold)
     }
 }
 

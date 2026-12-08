@@ -351,7 +351,7 @@ fun DetailSheet(
                     CurrencyTag(c)
                 }
                 if (account.number.isNotBlank()) {
-                    Text(account.number + "   Copiar", color = p.accent, fontSize = 14.sp,
+                    Text(account.number + "   Copiar", color = p.accentText, fontSize = 14.sp,
                         modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { copy(ctx, account.number) }.padding(vertical = 6.dp))
                 }
                 val y = Calc.yieldOf(account, movements, today)
@@ -415,7 +415,7 @@ fun ThemeGrid(current: String, onPick: (String) -> Unit) {
                     Box(Modifier.align(Alignment.BottomStart).width(24.dp).height(10.dp).clip(RoundedCornerShape(3.dp)).background(t.card))
                 }
                 Text(t.name, fontSize = 13.sp, fontWeight = if (t.key == current) FontWeight.Bold else FontWeight.Normal,
-                    color = if (t.key == current) p.accent else p.text)
+                    color = if (t.key == current) p.accentText else p.text)
             }
         }
     }

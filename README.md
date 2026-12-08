@@ -21,7 +21,7 @@ usa [AlphaSavings de escritorio](https://github.com/missingus3r/alphasavings). P
 - **Metas** en pesos o dólares para una fecha, con la conversión a la otra moneda, cuánto te falta y cuánto ahorrar
   por mes y por semana. Se recalcula sola a medida que pasa el tiempo.
 - **Mercados**: cripto (Binance), bolsa y metales (Yahoo Finance) en vivo, con el gramo de oro y plata en pesos.
-- **Ajustes**: 6 temas de colores planos, probar la conexión a la base y cambiar su dirección.
+- **Ajustes**: 16 temas de colores planos (las letras salen solas en negro o blanco según el fondo, para que siempre contrasten), probar la conexión a la base y cambiar su dirección.
 - Responsive: en tablet o apaisado las tarjetas se acomodan en columnas.
 
 ## Compilar
