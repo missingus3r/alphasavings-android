@@ -1,0 +1,57 @@
+# AlphaSavings para Android
+
+Tus ahorros en un solo lugar: cajas de ahorro, plazos fijos e inversiones, en pesos uruguayos o dólares, con metas
+que te dicen cuánto apartar por mes. Funciona sin internet y se sincroniza con tu propia base MongoDB, la misma que
+usa [AlphaSavings de escritorio](https://github.com/missingus3r/alphasavings). Parte de **AlphaSuite** de
+[Tiny Moon Labs](https://tinymoonlabs.com).
+
+| Ahorros | Cuentas | Mercados | Ajustes |
+|---|---|---|---|
+| ![Ahorros](docs/ahorros.png) | ![Cuentas](docs/cuentas.png) | ![Mercados](docs/mercados.png) | ![Ajustes](docs/ajustes.png) |
+
+<sub>Las capturas usan datos de ejemplo.</sub>
+
+## Qué tiene
+
+- **Cuentas** de banco o billetera con su número (botón para copiarlo), en pesos o dólares.
+- **Ingresos y retiros** con el porcentaje de cambio contra el saldo anterior.
+- **Plazo fijo**: tasa anual del banco, fecha de constitución y vencimiento. Muestra el interés ganado hasta hoy,
+  lo que vas a tener al vencer y cuántos días faltan (interés simple).
+- **Inversión**: monto y rendimiento anual, con la ganancia estimada a hoy (interés compuesto).
+- **Metas** en pesos o dólares para una fecha, con la conversión a la otra moneda, cuánto te falta y cuánto ahorrar
+  por mes y por semana. Se recalcula sola a medida que pasa el tiempo.
+- **Mercados**: cripto (Binance), bolsa y metales (Yahoo Finance) en vivo, con el gramo de oro y plata en pesos.
+- **Ajustes**: 6 temas de colores planos, probar la conexión a la base y cambiar su dirección.
+- Responsive: en tablet o apaisado las tarjetas se acomodan en columnas.
+
+## Compilar
+
+Necesitás JDK 21 y el SDK de Android (compileSdk 37). Creá `local.properties` con:
+
+```properties
+sdk.dir=C\:\ruta\al\Android\Sdk
+MONGO_URI=mongodb+srv://usuario:contraseña@tu-cluster.mongodb.net/
+```
+
+```bat
+gradlew assembleDebug             :: APK para el teléfono (arm64)
+gradlew assembleDebug -Pemu       :: también para el emulador (x86)
+gradlew assembleDebug -PnoMongo   :: sin base (solo local)
+gradlew testDebugUnitTest         :: pruebas
+```
+
+La URI también se puede cargar o cambiar desde la app (Ajustes → Base de datos); queda guardada solo en el teléfono.
+Siempre se usa la base `ahorros`, con las colecciones `cuentas`, `movimientos` y `metas`.
+
+## Cómo sincroniza
+
+Todo se guarda primero en el teléfono. Al abrir la app, un ratito después de cada cambio y cada 2 minutos se cruza
+con Mongo: gana el cambio más nuevo (`updatedAt`) y lo borrado queda marcado (`deleted`) para que no vuelva.
+
+Kotlin + Jetpack Compose, driver oficial de MongoDB para Kotlin (con Netty y dnsjava para que ande en Android) y
+OkHttp para los websockets de Mercados. Los canales de Yahoo no son oficiales y pueden cambiar sin aviso. Nada de
+esto es consejo financiero.
+
+## Licencia
+
+MIT © missingus3r

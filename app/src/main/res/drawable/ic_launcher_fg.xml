@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Mismo ícono que AlphaSavings de escritorio (Desktop/AlphaSavings/icon/alphasavings.svg): tres pilas de
+     ahorro que crecen y una moneda. Escalado a la zona segura del adaptive icon. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#3DDC97" android:pathData="M32.91,59.74h6.75a3.38,3.38 0,0 1,3.38,3.38v11.81a3.38,3.38 0,0 1,-3.38,3.38h-6.75a3.38,3.38 0,0 1,-3.38,-3.38v-11.81a3.38,3.38 0,0 1,3.38,-3.38z" />
+    <path android:fillColor="#3DDC97" android:pathData="M50.62,48.77h6.75a3.38,3.38 0,0 1,3.38,3.38v22.78a3.38,3.38 0,0 1,-3.38,3.38h-6.75a3.38,3.38 0,0 1,-3.38,-3.38v-22.78a3.38,3.38 0,0 1,3.38,-3.38z" />
+    <path android:fillColor="#3DDC97" android:pathData="M68.34,37.80h6.75a3.38,3.38 0,0 1,3.38,3.38v33.75a3.38,3.38 0,0 1,-3.38,3.38h-6.75a3.38,3.38 0,0 1,-3.38,-3.38v-33.75a3.38,3.38 0,0 1,3.38,-3.38z" />
+    <path android:fillColor="#F2C14E" android:pathData="M63.62,26.49a8.10,8.10 0,1 0,16.20,0a8.10,8.10 0,1 0,-16.20,0z" />
+    <path android:strokeColor="#C9962B" android:strokeWidth="1.52" android:pathData="M66.99,26.49a4.73,4.73 0,1 0,9.45,0a4.73,4.73 0,1 0,-9.45,0z" />
+</vector>
