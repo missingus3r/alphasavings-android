@@ -183,6 +183,8 @@ class MongoGateway(
         const val TIMEOUT_MS = 8_000L
         const val RETRY_AFTER_MS = 5_000L
 
+        private val DNS_HINTS = listOf("UnknownHost", "Unable to resolve host", "No address associated", "nodename nor servname", "Name or service not known")
+
         fun classify(e: Throwable): FailKind {
             var t: Throwable? = e
             while (t != null) {
@@ -193,6 +195,9 @@ class MongoGateway(
                         // Atlas corta el TLS a las IP fuera del Access List: el
                         // driver lo ve como servidores que no responden.
                         val msg = t.message.orEmpty()
+                        // Un servidor que no existe también llega como timeout, con el
+                        // UnknownHostException adentro del texto (y un MongoSocketException).
+                        if (DNS_HINTS.any { it in msg }) return FailKind.DNS
                         return if ("SSLHandshake" in msg || "Connection reset" in msg ||
                             "Remotely closed" in msg || "SocketException" in msg
                         ) FailKind.IP_NOT_ALLOWED else FailKind.TIMEOUT
@@ -205,7 +210,7 @@ class MongoGateway(
 
         fun describe(kind: FailKind, e: Throwable): String = when (kind) {
             FailKind.AUTH -> "usuario o contraseña de Mongo rechazados"
-            FailKind.DNS -> "no se pudo resolver el cluster (DNS)"
+            FailKind.DNS -> "no se encontró el servidor (revisá la dirección del cluster)"
             FailKind.IP_NOT_ALLOWED -> "Atlas no acepta esta IP (Network Access)"
             FailKind.TIMEOUT -> "Mongo no respondió a tiempo"
             FailKind.OTHER -> e.message ?: e.javaClass.simpleName
