@@ -69,6 +69,7 @@ import io.github.missingus3r.alphasavings.data.Account
 import io.github.missingus3r.alphasavings.data.Currency
 import io.github.missingus3r.alphasavings.data.Goal
 import io.github.missingus3r.alphasavings.data.Movement
+import io.github.missingus3r.alphasavings.data.Snapshot
 import io.github.missingus3r.alphasavings.logic.Calc
 import java.time.Instant
 import java.time.LocalDate
@@ -406,11 +407,13 @@ fun DetailSheet(
     onEditMovement: (Movement) -> Unit,
     onDeleteMovement: (String) -> Unit, onDeleteAccount: () -> Unit,
     splits: Map<String, Calc.Split> = emptyMap(),
+    onDecide: (() -> Unit)? = null,
 ) {
     val p = LocalPalette.current
     val ctx = LocalContext.current
     val c = account.currency
     val history = Calc.history(account.id, movements)
+    val closed = Calc.isClosed(account)
     var confirmAccount by remember { mutableStateOf(false) }
     var confirmMove by remember { mutableStateOf<Movement?>(null) }
 
@@ -431,23 +434,23 @@ fun DetailSheet(
                 }
                 val y = Calc.yieldOf(account, movements, today)
                 Text(secretMoney(y.value, c), fontSize = 30.sp, fontWeight = FontWeight.Bold)
-                YieldLines(account, y)
+                YieldLines(account, y, onDecide)
                 Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (!closed) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     PillButton("+ Ingresar", p.up, Modifier.weight(1f)) { onMove(MoveMode.IN) }
                     PillButton("− Sacar", p.down, Modifier.weight(1f)) { onMove(MoveMode.OUT) }
                     PillButton("Corregir", p.accent, Modifier.weight(1f)) { onMove(MoveMode.SET) }
                 }
                 Spacer(Modifier.height(12.dp))
                 Text("Movimientos", fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                Text("Tocá uno para corregir el monto o la nota.", color = p.muted, fontSize = 13.sp)
+                Text(if (closed) "Cuenta cerrada: solo lectura." else "Tocá uno para corregir el monto o la nota.", color = p.muted, fontSize = 13.sp)
                 if (history.isEmpty()) Text("Todavía no hay.", color = p.muted)
             }
             items(history, key = { it.movement.id }) { ch ->
                 val m = ch.movement
                 val fix = m.kind == Movement.Kind.SET
                 val tone = if (fix) p.muted else if (m.amount >= 0) p.up else p.down
-                FlatCard(onClick = { onEditMovement(m) }) {
+                FlatCard(onClick = if (closed) null else ({ onEditMovement(m) })) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(8.dp).clip(CircleShape).background(tone))
                         Spacer(Modifier.width(10.dp))
@@ -457,19 +460,20 @@ fun DetailSheet(
                             val date = Instant.ofEpochMilli(m.at).atZone(ZoneId.systemDefault()).toLocalDate().format(DATE)
                             val kind = when (m.kind) { Movement.Kind.IN -> "Ingreso"; Movement.Kind.OUT -> "Retiro"; Movement.Kind.SET -> "Corrección" }
                             Text("$date · $kind" + (if (m.fromEmergency) " · del fondo de emergencia" else "") +
+                                (if (m.transferId != null) " · transferencia" else "") +
                                 (if (m.note.isNotBlank()) " · ${m.note}" else ""), color = p.muted, fontSize = 13.sp)
                             splits[m.id]?.takeIf { it.toFund > 0.5 || it.toGoals > 0.5 }?.let { sp ->
                                 Text("→ " + secretMoney(sp.toGoals, Currency.UYU) + " a metas · " + secretMoney(sp.toFund, Currency.UYU) + " al fondo",
                                     color = p.accentText, fontSize = 12.sp)
                             }
                         }
-                        IconButton(onClick = { confirmMove = m }) { Icon(Icons.Default.Close, "Borrar", tint = p.muted) }
+                        if (!closed) IconButton(onClick = { confirmMove = m }) { Icon(Icons.Default.Close, "Borrar", tint = p.muted) }
                     }
                 }
             }
             item {
                 Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                    TextButton(onClick = onEdit) { Text("Editar cuenta") }
+                    if (!closed) TextButton(onClick = onEdit) { Text("Editar cuenta") } else Spacer(Modifier.width(1.dp))
                     TextButton(onClick = { confirmAccount = true }) { Text("Borrar cuenta", color = p.down) }
                 }
             }
@@ -481,6 +485,92 @@ fun DetailSheet(
         Confirm("¿Borrar el movimiento de ${secretSigned(m.amount, c)}?",
             onYes = { onDeleteMovement(m.id); confirmMove = null }, onNo = { confirmMove = null })
     }
+}
+
+/**
+ * Venció un plazo fijo: extenderlo (el interés pasa al capital, con fechas nuevas) o cerrarlo (la plata
+ * va a una cuenta de la misma moneda; si se elige `null`, a una caja nueva del mismo banco).
+ */
+@Composable
+fun ExpiredDialog(
+    account: Account, snap: Snapshot, today: LocalDate,
+    onDismiss: () -> Unit, onLater: () -> Unit,
+    onExtend: (rate: Double, end: String) -> Unit, onClose: (targetId: String?) -> Unit,
+) {
+    val p = LocalPalette.current
+    val c = account.currency
+    val plan = remember(account.id) { Calc.extendPlan(account, snap.movements, today) }
+    val capital = Calc.balance(account.id, snap.movements)
+    val targets = remember(account.id) { Calc.closeTargets(snap, account) }
+    var closing by remember { mutableStateOf(false) }
+    var rateText by remember { mutableStateOf(Calc.number(account.rate)) }
+    var end by remember { mutableStateOf(plan.end.toString()) }
+    var target by remember { mutableStateOf(targets.preferred?.id ?: targets.options.firstOrNull()?.id) }
+    var pick by remember { mutableStateOf(targets.preferred == null) }
+    val rate = Calc.parseAmount(rateText)?.takeIf { it >= 0 }
+    val days = runCatching { java.time.temporal.ChronoUnit.DAYS.between(plan.start, LocalDate.parse(end)) }.getOrDefault(0)
+    val valid = closing || (rate != null && days > 0)
+    fun label(a: Account) = a.bank + " · " + a.kind.label + (if (a.number.isNotBlank()) " ${a.number}" else "")
+
+    TrackModal()
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.modalBorder(),
+        containerColor = p.card,
+        title = { Text("Venció tu plazo fijo en ${account.bank}") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("Capital" to secretMoney(capital, c), "Interés" to secretSigned(plan.interest, c), "Total" to secretMoney(capital + plan.interest, c)).forEach { (k, v) ->
+                        Column(Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(p.muted.copy(alpha = 0.12f)).padding(8.dp)) {
+                            Text(k, color = p.muted, fontSize = 12.sp)
+                            Text(v, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+                val venc = account.endDate?.let { runCatching { LocalDate.parse(it).format(DATE) }.getOrNull() } ?: ""
+                Text("Venció el $venc. ¿Qué hacemos con la plata?", color = p.muted, fontSize = 13.sp)
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                    listOf(false to "Extender", true to "Cerrar").forEachIndexed { i, (v, l) ->
+                        SegmentedButton(selected = closing == v, onClick = { closing = v }, icon = {}, colors = segColors(),
+                            shape = SegmentedButtonDefaults.itemShape(i, 2)) { Text(l) }
+                    }
+                }
+                if (!closing) {
+                    OutlinedTextField(rateText, { rateText = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), label = { Text("Tasa (% anual)") })
+                    Text("Desde el ${plan.start.format(DATE)}", color = p.muted, fontSize = 13.sp)
+                    DateField("Nuevo vencimiento", end, allowPast = true) { end = it }
+                    Text(if (days > 0) "Plazo: $days días" else "Tiene que ser después del inicio", color = if (days > 0) p.muted else p.down, fontSize = 13.sp)
+                    Text("El interés se suma al capital: arranca con ${secretMoney(capital + plan.interest, c)}.", color = p.muted, fontSize = 13.sp)
+                } else {
+                    val preferred = targets.preferred
+                    if (preferred != null && !pick) {
+                        Text("Va a ${label(preferred)}", fontWeight = FontWeight.Bold)
+                        Text("Elegir otra", color = p.accentText, fontSize = 13.sp, modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable { pick = true }.padding(vertical = 4.dp))
+                    } else {
+                        Text("¿A qué cuenta va la plata? (misma moneda)", color = p.muted, fontSize = 13.sp)
+                        (targets.options.map { it.id to label(it) } + (null to "Crear caja de ahorro en ${account.bank.trim()}")).forEach { (id, l) ->
+                            val sel = target == id
+                            Text(l, color = if (sel) p.onAccent else p.text, fontSize = 14.sp,
+                                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+                                    .background(if (sel) p.accent else p.muted.copy(alpha = 0.12f))
+                                    .clickable { target = id }.padding(horizontal = 12.dp, vertical = 10.dp))
+                        }
+                    }
+                    Text("Pasan ${secretMoney(capital + plan.interest, c)} y el plazo queda en «Cerradas», con su historial. No cambia el reparto entre fondo y metas.",
+                        color = p.muted, fontSize = 13.sp)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = valid, onClick = { if (closing) onClose(target) else onExtend(rate!!, end) }) {
+                Text(if (closing) "Cerrar plazo" else "Extender")
+            }
+        },
+        dismissButton = { TextButton(onClick = onLater) { Text("Después") } },
+    )
 }
 
 /** Los temas como muestras para tocar (Ajustes). */

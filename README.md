@@ -30,6 +30,9 @@ usa [AlphaSavings de escritorio](https://github.com/missingus3r/alphasavings). P
 - **Ojito** para ocultar montos, cuentas en vista **compacta** (dos por fila), metas, fondo y grupos de Mercados **plegables**.
 - **Mercados**: dólar y otras monedas, gráfico con rangos (24 h a Máx) que recuerda el último activo, y calculadora entre monedas, cripto y metales.
 - Tema **Negro total** (OLED) y la versión en Ajustes → Acerca de.
+- **Plazo fijo vencido**: al abrir la app pregunta si **extenderlo** (el interés pasa al capital y sigue con fechas nuevas) o **cerrarlo** (la plata va a la caja del mismo banco, o a la cuenta que elijas, sin desacomodar el reparto). Los cerrados quedan en **Cerradas**, con su historial.
+- Cuentas **agrupadas por banco** en una tarjeta que se abre, con el saldo del banco por moneda.
+- La ganancia estimada y el interés ganado van en una **etiqueta ámbar**, aparte de los ingresos en verde.
 
 ## Compilar
 

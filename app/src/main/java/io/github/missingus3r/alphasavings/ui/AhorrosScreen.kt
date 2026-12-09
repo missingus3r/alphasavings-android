@@ -64,6 +64,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import io.github.missingus3r.alphasavings.App
 import io.github.missingus3r.alphasavings.data.Account
@@ -100,6 +101,7 @@ sealed interface Open {
     data object Emergency : Open
     data object ReorderAccounts : Open
     data object ReorderGoals : Open
+    data class Expired(val accountId: String) : Open
 }
 
 enum class Tab(val label: String) { SAVINGS("Ahorros"), MARKETS("Mercados"), SETTINGS("Ajustes") }
@@ -127,7 +129,20 @@ fun AhorrosScreen(app: App, p: Palette, onTheme: (String) -> Unit) {
     var compact by remember { mutableStateOf(app.prefs.getBoolean("compactAccounts", false)) }
     var goalsFolded by remember { mutableStateOf(app.prefs.getBoolean("goalsFolded", false)) }
     var emergencyFolded by remember { mutableStateOf(app.prefs.getBoolean("emergencyFolded", false)) }
+    var banksOpen by remember { mutableStateOf(app.prefs.getStringSet("banksOpen", emptySet())!!.toSet()) }
+    var closedOpen by remember { mutableStateOf(app.prefs.getBoolean("closedOpen", false)) }
     LaunchedEffect(Unit) { Privacy.hidden = app.prefs.getBoolean("hideAmounts", false) }
+
+    // Plazos fijos vencidos: se pregunta al abrir la app; «Después» los saltea hasta que se cierre.
+    var snoozed by remember { mutableStateOf(setOf<String>()) }
+    fun askNextExpired() {
+        // La copia más nueva (la tienda se actualiza al toque, antes que `snap`).
+        Calc.expiredTerms(app.store.snap.value, LocalDate.now()).firstOrNull { it.id !in snoozed }?.let { open = Open.Expired(it.id) }
+    }
+    LaunchedEffect(Unit) {
+        delay(600)
+        if (open == null) askNextExpired()
+    }
 
     // Al volver a la app las cuotas de las metas se recalculan con la fecha de hoy.
     LifecycleResumeEffect(Unit) {
@@ -184,6 +199,10 @@ fun AhorrosScreen(app: App, p: Palette, onTheme: (String) -> Unit) {
                         onFoldGoals = { goalsFolded = !goalsFolded; app.prefs.edit().putBoolean("goalsFolded", goalsFolded).apply() },
                         emergencyFolded = emergencyFolded,
                         onFoldEmergency = { emergencyFolded = !emergencyFolded; app.prefs.edit().putBoolean("emergencyFolded", emergencyFolded).apply() },
+                        banksOpen = banksOpen,
+                        onToggleBank = { k -> banksOpen = if (k in banksOpen) banksOpen - k else banksOpen + k; app.prefs.edit().putStringSet("banksOpen", banksOpen).apply() },
+                        closedOpen = closedOpen,
+                        onToggleClosed = { closedOpen = !closedOpen; app.prefs.edit().putBoolean("closedOpen", closedOpen).apply() },
                         pad = pad) { open = it }
                     Tab.MARKETS -> MarketsScreen(app, rate, pad)
                     Tab.SETTINGS -> SettingsScreen(app, p, pad, onTheme)
@@ -215,7 +234,14 @@ fun AhorrosScreen(app: App, p: Palette, onTheme: (String) -> Unit) {
                         onEditMovement = { open = Open.EditMovement(acc.id, it) },
                         onDeleteMovement = { app.store.deleteMovement(it) },
                         splits = if (emergencyPct > 0) Calc.allocate(snap, rate.uyuPerUsd, emergencyPct).splits else emptyMap(),
+                        onDecide = if (Calc.expiredTerms(snap, today).any { it.id == acc.id }) ({ open = Open.Expired(acc.id) }) else null,
                         onDeleteAccount = { app.store.deleteAccount(acc.id); open = null })
+                } ?: run { open = null }
+                is Open.Expired -> snap.accounts.find { it.id == o.accountId && !it.deleted }?.let { acc ->
+                    ExpiredDialog(acc, snap, today, onDismiss = { open = null },
+                        onLater = { snoozed = snoozed + acc.id; open = null; askNextExpired() },
+                        onExtend = { r, end -> app.store.extendTerm(acc.id, r, end); open = null; askNextExpired() },
+                        onClose = { target -> app.store.closeTerm(acc.id, target); open = null; askNextExpired() })
                 } ?: run { open = null }
                 is Open.EditMovement -> snap.accounts.find { it.id == o.accountId }?.let { acc ->
                     EditMovementDialog(acc, o.movement, onDismiss = { open = Open.Detail(acc.id) },
@@ -269,10 +295,15 @@ private fun Content(
     snap: Snapshot, rate: Double, rateAt: Long, today: LocalDate, emergencyPct: Double,
     compact: Boolean, onCompact: () -> Unit,
     goalsFolded: Boolean, onFoldGoals: () -> Unit, emergencyFolded: Boolean, onFoldEmergency: () -> Unit,
+    banksOpen: Set<String>, onToggleBank: (String) -> Unit, closedOpen: Boolean, onToggleClosed: () -> Unit,
     pad: PaddingValues, open: (Open) -> Unit,
 ) {
     val p = LocalPalette.current
     val accounts = sortedAccounts(snap)
+    val groups = Calc.groupByBank(accounts)
+    val closed = closedAccounts(snap)
+    val expired = Calc.expiredTerms(snap, today).map { it.id }.toSet()
+    val decide: (Account) -> (() -> Unit)? = { a -> if (a.id in expired) ({ open(Open.Expired(a.id)) }) else null }
     val goals = sortedGoals(snap)
     val assigned = Calc.assignedPercent(goals)
     val full: (androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope.() -> GridItemSpan) = { GridItemSpan(maxLineSpan) }
@@ -330,19 +361,97 @@ private fun Content(
         }
         if (accounts.isEmpty()) item(span = full) { Hint("Agregá tu primera caja de ahorro: banco o billetera, número y moneda.") }
         if (compact) {
-            // Compacto: dos por fila, solo banco y saldo; se toca para ver el detalle.
+            // Compacto: dos por fila, solo banco y saldo; se toca para ver el detalle. Los bancos con
+            // varias cuentas van en su tarjeta, que se abre.
             item(span = full) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    accounts.chunked(2).forEach { row ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            row.forEach { a -> MiniAccountCard(a, snap, today, Modifier.weight(1f)) { open(Open.Detail(a.id)) } }
-                            if (row.size == 1) Spacer(Modifier.weight(1f))
+                    var singles = mutableListOf<Account>()
+                    groups.forEach { g ->
+                        if (g.accounts.size == 1) singles.add(g.accounts[0])
+                        else {
+                            if (singles.isNotEmpty()) { MiniRows(singles, snap, today, open); singles = mutableListOf() }
+                            BankCard(g, snap, today, g.key in banksOpen, g.accounts.any { it.id in expired }) { onToggleBank(g.key) }
+                            if (g.key in banksOpen) MiniRows(g.accounts, snap, today, open)
                         }
+                    }
+                    if (singles.isNotEmpty()) MiniRows(singles, snap, today, open)
+                }
+            }
+        } else groups.forEach { g ->
+            if (g.accounts.size == 1) {
+                val a = g.accounts[0]
+                item(key = "a" + a.id) { AccountCard(a, snap, today, onOpen = { open(Open.Detail(a.id)) }, onMove = { open(Open.Move(a, it)) }, onDecide = decide(a)) }
+            } else {
+                item(span = full, key = "b" + g.key) {
+                    BankCard(g, snap, today, g.key in banksOpen, g.accounts.any { it.id in expired }) { onToggleBank(g.key) }
+                }
+                if (g.key in banksOpen) items(g.accounts, key = { "a" + it.id }) { a ->
+                    AccountCard(a, snap, today, onOpen = { open(Open.Detail(a.id)) }, onMove = { open(Open.Move(a, it)) }, onDecide = decide(a))
+                }
+            }
+        }
+
+        if (closed.isNotEmpty()) {
+            item(span = full, key = "closed") {
+                Row(verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable(onClick = onToggleClosed).padding(vertical = 6.dp)) {
+                    Icon(if (closedOpen) ChevronUp else ChevronDown, null, tint = p.muted)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Cerradas (${closed.size})", color = p.muted, fontSize = 15.sp)
+                }
+            }
+            if (closedOpen) items(closed, key = { "c" + it.id }, span = { GridItemSpan(maxLineSpan) }) { a ->
+                FlatCard(onClick = { open(Open.Detail(a.id)) }) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(a.bank, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                        Spacer(Modifier.width(8.dp))
+                        CurrencyTag(a.currency, small = true)
+                        Spacer(Modifier.width(8.dp))
+                        Text(a.kind.label, color = p.muted, fontSize = 13.sp)
+                        Spacer(Modifier.weight(1f))
+                        Text("Cerrada el " + closedDate(a), color = p.muted, fontSize = 12.sp)
                     }
                 }
             }
-        } else items(accounts, key = { "a" + it.id }) { a ->
-            AccountCard(a, snap, today, onOpen = { open(Open.Detail(a.id)) }, onMove = { open(Open.Move(a, it)) })
+        }
+    }
+}
+
+/** Cuentas compactas de a dos por fila. */
+@Composable
+private fun MiniRows(list: List<Account>, snap: Snapshot, today: LocalDate, open: (Open) -> Unit) {
+    list.chunked(2).forEach { row ->
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            row.forEach { a -> MiniAccountCard(a, snap, today, Modifier.weight(1f)) { open(Open.Detail(a.id)) } }
+            if (row.size == 1) Spacer(Modifier.weight(1f))
+        }
+    }
+}
+
+private fun closedDate(a: Account): String =
+    a.closedAt?.let { java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneId.systemDefault()).toLocalDate().format(DATE) } ?: ""
+
+/** Encabezado de un banco con varias cuentas: nombre, cuántas, saldo por moneda y aviso si algo venció. Se toca para abrir. */
+@Composable
+private fun BankCard(g: io.github.missingus3r.alphasavings.logic.BankGroup, snap: Snapshot, today: LocalDate, isOpen: Boolean, hasExpired: Boolean, onToggle: () -> Unit) {
+    val p = LocalPalette.current
+    val totals = listOf(Currency.UYU, Currency.USD).filter { cur -> g.accounts.any { it.currency == cur } }
+        .joinToString(" · ") { cur -> secretMoney(g.accounts.filter { it.currency == cur }.sumOf { Calc.value(it, snap.movements, today) }, cur) }
+    FlatCard(onClick = onToggle) {
+        Column {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(if (isOpen) ChevronUp else ChevronDown, if (isOpen) "Cerrar" else "Abrir", tint = p.accentText)
+                Spacer(Modifier.width(6.dp))
+                Text(g.bank.ifBlank { "Sin banco" }, fontWeight = FontWeight.Bold, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                Spacer(Modifier.width(8.dp))
+                Text("${g.accounts.size} cuentas", color = p.muted, fontSize = 13.sp)
+                if (hasExpired) {
+                    Spacer(Modifier.width(8.dp))
+                    Text("Vencido", fontSize = 12.sp, color = p.text, modifier = Modifier.clip(RoundedCornerShape(50))
+                        .background(p.down.copy(alpha = 0.2f)).border(1.dp, p.down.copy(alpha = 0.6f), RoundedCornerShape(50)).padding(horizontal = 8.dp, vertical = 1.dp))
+                }
+            }
+            Text(totals, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 30.dp, top = 2.dp))
         }
     }
 }
@@ -540,7 +649,7 @@ private fun MiniAccountCard(a: Account, snap: Snapshot, today: LocalDate, modifi
 }
 
 @Composable
-private fun AccountCard(a: Account, snap: Snapshot, today: LocalDate, onOpen: () -> Unit, onMove: (MoveMode) -> Unit) {
+private fun AccountCard(a: Account, snap: Snapshot, today: LocalDate, onOpen: () -> Unit, onMove: (MoveMode) -> Unit, onDecide: (() -> Unit)? = null) {
     val p = LocalPalette.current
     val ctx = LocalContext.current
     val y = Calc.yieldOf(a, snap.movements, today)
@@ -568,7 +677,7 @@ private fun AccountCard(a: Account, snap: Snapshot, today: LocalDate, onOpen: ()
             }
             Spacer(Modifier.height(6.dp))
             Text(secretMoney(y.value, a.currency), fontSize = 26.sp, fontWeight = FontWeight.Bold)
-            YieldLines(a, y)
+            YieldLines(a, y, onDecide)
             if (last != null) {
                 val m = last.movement
                 val color = if (m.amount >= 0) p.up else p.down
@@ -589,9 +698,13 @@ private fun AccountCard(a: Account, snap: Snapshot, today: LocalDate, onOpen: ()
 
 /** Debajo del valor: tipo, tasa, interés ganado y vencimiento (plazo fijo) o ganancia (inversión). */
 @Composable
-fun YieldLines(a: Account, y: io.github.missingus3r.alphasavings.logic.Yield) {
-    if (a.kind == Account.Kind.SAVINGS) return
+fun YieldLines(a: Account, y: io.github.missingus3r.alphasavings.logic.Yield, onDecide: (() -> Unit)? = null) {
     val p = LocalPalette.current
+    if (Calc.isClosed(a)) {
+        Text("${a.kind.label} cerrado el ${closedDate(a)}", color = p.muted, fontSize = 13.sp)
+        return
+    }
+    if (a.kind == Account.Kind.SAVINGS) return
     val c = a.currency
     val rate = Calc.number(a.rate) + " % anual" +
         (if (a.kind == Account.Kind.INVEST) (if (Calc.isCompound(a)) " · compuesto" else " · simple") else "")
@@ -599,18 +712,31 @@ fun YieldLines(a: Account, y: io.github.missingus3r.alphasavings.logic.Yield) {
     if (a.kind == Account.Kind.TERM) {
         val end = a.endDate?.let { runCatching { LocalDate.parse(it).format(DATE) }.getOrNull() } ?: "sin fecha"
         val left = y.daysToEnd?.let { if (it > 0) "en $it ${if (it == 1L) "día" else "días"}" else "vencido" } ?: ""
-        Text("Interés ganado ${secretSigned(y.earned, c)} · al vencer ${secretSigned(y.atMaturity ?: 0.0, c)}",
-            color = p.up, fontSize = 13.sp)
-        Text("Vence el $end ($left)", color = if ((y.daysToEnd ?: 1) <= 0) p.accentText else p.muted, fontSize = 13.sp)
-    } else {
-        // Etiqueta ámbar, para no confundirla con los ingresos (verde): es lo que habría rendido, no plata que entró.
-        val amber = Color(0xFFE0A526)
-        val shape = RoundedCornerShape(50)
-        Row(Modifier.padding(top = 2.dp).clip(shape).background(amber.copy(alpha = 0.18f)).border(1.dp, amber.copy(alpha = 0.7f), shape)
-            .padding(horizontal = 9.dp, vertical = 2.dp)) {
-            Text("Ganancia estimada ", color = p.text, fontSize = 12.sp)
-            Text(secretSigned(y.earned, c), color = p.text, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        AmberTag("Interés ganado ", secretSigned(y.earned, c), " · al vencer ", secretSigned(y.atMaturity ?: 0.0, c))
+        if (onDecide != null) {
+            Text("Vencido el $end: decidir", fontSize = 12.sp, color = p.text, modifier = Modifier.padding(top = 4.dp).clip(RoundedCornerShape(50))
+                .background(p.down.copy(alpha = 0.2f)).border(1.dp, p.down.copy(alpha = 0.6f), RoundedCornerShape(50))
+                .clickable(onClick = onDecide).padding(horizontal = 10.dp, vertical = 3.dp))
+        } else {
+            Text("Vence el $end ($left)", color = if ((y.daysToEnd ?: 1) <= 0) p.accentText else p.muted, fontSize = 13.sp)
         }
+    } else {
+        AmberTag("Ganancia estimada ", secretSigned(y.earned, c))
+    }
+}
+
+/**
+ * Etiqueta ámbar para lo que rindió (ganancia estimada, interés ganado), para no confundirlo con los
+ * ingresos en verde. `parts` alterna texto normal y montos en negrita.
+ */
+@Composable
+fun AmberTag(vararg parts: String) {
+    val p = LocalPalette.current
+    val amber = Color(0xFFE0A526)
+    val shape = RoundedCornerShape(50)
+    Row(Modifier.padding(top = 2.dp).clip(shape).background(amber.copy(alpha = 0.18f)).border(1.dp, amber.copy(alpha = 0.7f), shape)
+        .padding(horizontal = 9.dp, vertical = 2.dp)) {
+        parts.forEachIndexed { i, t -> Text(t, color = p.text, fontSize = 12.sp, fontWeight = if (i % 2 == 1) FontWeight.Bold else FontWeight.Normal) }
     }
 }
 
