@@ -33,6 +33,7 @@ usa [AlphaSavings de escritorio](https://github.com/missingus3r/alphasavings). P
 - **Plazo fijo vencido**: al abrir la app pregunta si **extenderlo** (el interés pasa al capital y sigue con fechas nuevas) o **cerrarlo** (la plata va a la caja del mismo banco, o a la cuenta que elijas, sin desacomodar el reparto). Los cerrados quedan en **Cerradas**, con su historial.
 - Cuentas **agrupadas por banco** en una tarjeta que se abre, con el saldo del banco por moneda.
 - La ganancia estimada y el interés ganado van en una **etiqueta ámbar**, aparte de los ingresos en verde.
+- Cada cuenta con el **color de su tipo** de fondo: caja de ahorro azul, plazo fijo violeta, inversión rosa, con una leyenda arriba de la lista.
 
 ## Compilar
 

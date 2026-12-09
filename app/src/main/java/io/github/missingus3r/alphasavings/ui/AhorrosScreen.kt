@@ -61,6 +61,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -372,6 +375,7 @@ private fun Content(
                 extra = if (accounts.isNotEmpty()) (if (compact) "Expandir" else "Compacto") to onCompact else null) { open(Open.EditAccount(null)) }
         }
         if (accounts.isEmpty()) item(span = full) { Hint("Agregá tu primera caja de ahorro: banco o billetera, número y moneda.") }
+        else item(span = full, key = "legend") { KindLegend(accounts) }
         if (compact) {
             // Compacto: dos por fila, solo banco y saldo; se toca para ver el detalle. Los bancos con
             // varias cuentas van en su tarjeta, que se abre.
@@ -481,16 +485,44 @@ private fun BankCard(g: io.github.missingus3r.alphasavings.logic.BankGroup, snap
 }
 
 @Composable
-fun FlatCard(modifier: Modifier = Modifier, onClick: (() -> Unit)? = null, content: @Composable () -> Unit) {
+fun FlatCard(modifier: Modifier = Modifier, onClick: (() -> Unit)? = null, kind: Account.Kind? = null, content: @Composable () -> Unit) {
     val p = LocalPalette.current
+    // Con `kind`, la tarjeta toma el color del tipo de cuenta: un tinte de fondo y una raya a la izquierda.
+    val kc = kind?.let { kindColor(it) }
     Surface(
-        color = p.card,
+        color = if (kc != null) lerp(p.card, kc, 0.16f) else p.card,
         shape = RoundedCornerShape(16.dp),
         // En el tema de negro total las tarjetas son del color del fondo: se marcan con un borde.
         border = if (p.card == p.bg) androidx.compose.foundation.BorderStroke(1.dp, p.muted.copy(alpha = 0.5f)) else null,
         modifier = modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
             .let { if (onClick != null) it.clickable(onClick = onClick) else it },
-    ) { Box(Modifier.padding(16.dp)) { content() } }
+    ) {
+        Box(Modifier.drawBehind { if (kc != null) drawRect(kc, size = Size(4.dp.toPx(), size.height)) }.padding(16.dp)) { content() }
+    }
+}
+
+/** Azul = caja de ahorro, violeta = plazo fijo, rosa = inversión (verde, rojo y ámbar ya son ingreso, retiro y ganancia). */
+fun kindColor(k: Account.Kind): Color = when (k) {
+    Account.Kind.SAVINGS -> Color(0xFF3B82F6)
+    Account.Kind.TERM -> Color(0xFFA855F7)
+    Account.Kind.INVEST -> Color(0xFFEC4899)
+}
+
+/** Qué color es cada tipo de cuenta (solo los tipos que hay, si son más de uno). */
+@Composable
+private fun KindLegend(accounts: List<Account>) {
+    val p = LocalPalette.current
+    val kinds = Account.Kind.entries.filter { k -> accounts.any { it.kind == k } }
+    if (kinds.size < 2) return
+    Row(horizontalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.padding(horizontal = 4.dp)) {
+        kinds.forEach { k ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(12.dp).clip(RoundedCornerShape(3.dp)).background(kindColor(k).copy(alpha = 0.45f)))
+                Spacer(Modifier.width(6.dp))
+                Text(k.label, color = p.muted, fontSize = 13.sp)
+            }
+        }
+    }
 }
 
 @Composable
@@ -658,7 +690,7 @@ private fun Label(label: String, value: String, bold: Boolean = false) {
 @Composable
 private fun MiniAccountCard(a: Account, snap: Snapshot, today: LocalDate, modifier: Modifier, onOpen: () -> Unit) {
     val p = LocalPalette.current
-    FlatCard(modifier = modifier, onClick = onOpen) {
+    FlatCard(modifier = modifier, onClick = onOpen, kind = a.kind) {
         Column {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(a.bank, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -679,7 +711,7 @@ private fun AccountCard(a: Account, snap: Snapshot, today: LocalDate, onOpen: ()
     val y = Calc.yieldOf(a, snap.movements, today)
     val last = Calc.lastChange(a.id, snap.movements)
 
-    FlatCard(onClick = onOpen) {
+    FlatCard(onClick = onOpen, kind = a.kind) {
         Column {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(a.bank, fontWeight = FontWeight.Bold, fontSize = 17.sp, modifier = Modifier.weight(1f),
