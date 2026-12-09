@@ -5,6 +5,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.json.Json
 import io.github.missingus3r.alphasavings.logic.Calc
+import io.github.missingus3r.alphasavings.logic.Expenses
 import java.io.File
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -182,13 +183,15 @@ class Store(private val file: File) {
 
     fun saveGoal(
         id: String?, name: String, target: Double, currency: Currency, deadline: String, accountId: String?,
-        priority: Int? = null, percent: Double? = null,
+        priority: Int? = null, percent: Double? = null, note: String? = null,
     ) = edit { s ->
         val old = s.goals.find { it.id == id }
         val live = s.goals.filter { !it.deleted && it.id != id }
+        // Sin `note` (null) queda la que tenía: así no se pierden las notas escritas en la PC.
+        val n = note?.trim() ?: old?.note ?: ""
         val g = old?.copy(name = name, target = target, currency = currency, deadline = deadline, accountId = accountId,
-            percent = percent, updatedAt = now())
-            ?: Goal(newId(), name, target, currency, deadline, accountId, now(), now(), percent = percent)
+            percent = percent, note = n, updatedAt = now())
+            ?: Goal(newId(), name, target, currency, deadline, accountId, now(), now(), percent = percent, note = n)
         // La prioridad elegida se inserta en ese lugar y corre a las demás.
         val ordered = live.sortedWith(compareBy({ it.order ?: Int.MAX_VALUE }, { it.deadline })).toMutableList()
         val pos = ((priority ?: old?.order ?: (ordered.size + 1)) - 1).coerceIn(0, ordered.size)
@@ -207,4 +210,113 @@ class Store(private val file: File) {
     fun deleteGoal(id: String) = edit { s ->
         s.copy(goals = s.goals.map { if (it.id == id) it.copy(deleted = true, updatedAt = now()) else it })
     }
+
+    // ---- Gastos recurrentes (las mismas colecciones que el escritorio).
+
+    /**
+     * Guarda un gasto. Si cambió el monto o la moneda, el precio nuevo rige desde `priceFrom` y los meses de
+     * antes quedan con el que tenían (así el histórico no cambia). Devuelve el id.
+     */
+    fun saveExpense(id: String?, f: ExpenseForm, priceFrom: String): String {
+        var out = id ?: newId()
+        edit { s ->
+            val t = now()
+            val old = s.expenses.find { it.id == id }
+            val e = if (old != null) {
+                val changed = old.amount != f.amount || old.currency != f.currency
+                f.applyTo(old).copy(
+                    updatedAt = t,
+                    prices = if (changed) Expenses.withPrice(old.copy(from = f.from), f.amount, f.currency, priceFrom) else old.prices,
+                )
+            } else {
+                f.applyTo(Expense(out, createdAt = t, updatedAt = t)).copy(prices = listOf(PricePoint(f.from, f.amount, f.currency)))
+            }
+            out = e.id
+            s.copy(expenses = s.expenses.upsert(e))
+        }
+        return out
+    }
+
+    /** Borra el gasto y lo marcado en sus meses. */
+    fun deleteExpense(id: String) = edit { s ->
+        val t = now()
+        if (s.expenses.none { it.id == id }) return@edit s
+        s.copy(
+            payments = s.payments.map { if (it.expenseId == id && !it.deleted) it.copy(deleted = true, updatedAt = t) else it },
+            expenses = s.expenses.map { if (it.id == id) it.copy(deleted = true, updatedAt = t) else it },
+        )
+    }
+
+    /** Dar de baja (o volver a dar de alta con null): deja de contar después de `until`. */
+    fun endExpense(id: String, until: String?) = edit { s ->
+        s.copy(expenses = s.expenses.map { if (it.id == id) it.copy(until = until, updatedAt = now()) else it })
+    }
+
+    /** Lo que pasó con un gasto en un mes: pagado (con el monto real) o que no se pagó. */
+    fun setPayment(expenseId: String, month: String, status: PaymentStatus, amount: Double, currency: Currency, note: String = "") = edit { s ->
+        val pid = Expenses.paymentId(expenseId, month)
+        val t = now()
+        val old = s.payments.find { it.id == pid }
+        val p = (old ?: Payment(pid)).copy(expenseId = expenseId, month = month, status = status, amount = amount,
+            currency = currency, at = t, note = note.trim(), updatedAt = t, deleted = false)
+        s.copy(payments = s.payments.upsert(p))
+    }
+
+    /** Vuelve a lo previsto (borra lo marcado en ese mes). */
+    fun clearPayment(expenseId: String, month: String) = edit { s ->
+        val pid = Expenses.paymentId(expenseId, month)
+        s.copy(payments = s.payments.map { if (it.id == pid && !it.deleted) it.copy(deleted = true, updatedAt = now()) else it })
+    }
+
+    /** El documento de listas con `kind` cambiado (la otra lista queda como se ve hoy). */
+    private fun listsItem(s: Snapshot, kind: Expenses.ListKind, list: List<String>, t: Long): ExpenseLists {
+        val cur = Expenses.listsOf(s)
+        val base = (Expenses.listsDoc(s) ?: s.expenseLists.find { it.id == Expenses.LISTS_ID } ?: ExpenseLists())
+            .copy(categories = cur.categories, paidWith = cur.paidWith, updatedAt = t, deleted = false)
+        return if (kind == Expenses.ListKind.CATEGORIES) base.copy(categories = list) else base.copy(paidWith = list)
+    }
+
+    /** Agrega un tipo o una tarjeta a su lista. */
+    fun addListItem(kind: Expenses.ListKind, value: String) {
+        if (value.isBlank()) return
+        edit { s ->
+            val item = listsItem(s, kind, Expenses.listWith(Expenses.listsOf(s)[kind], value, true), now())
+            s.copy(expenseLists = s.expenseLists.upsert(item))
+        }
+    }
+
+    /** Quita un tipo o una tarjeta. Los gastos que lo usaban quedan «Sin tipo» o «Sin definir», todo de una vez. */
+    fun removeListItem(kind: Expenses.ListKind, value: String) = edit { s ->
+        val t = now()
+        val users = Expenses.usersOf(s, kind, value).map { it.id }.toSet()
+        val item = listsItem(s, kind, Expenses.listWith(Expenses.listsOf(s)[kind], value, false), t)
+        s.copy(
+            expenses = s.expenses.map { e ->
+                if (e.id !in users) e
+                else if (kind == Expenses.ListKind.CATEGORIES) e.copy(category = "", updatedAt = t)
+                else e.copy(paidWith = "", updatedAt = t)
+            },
+            expenseLists = s.expenseLists.upsert(item),
+        )
+    }
+}
+
+/** Lo que se carga en el diálogo del gasto. */
+data class ExpenseForm(
+    val name: String,
+    val category: String,
+    val amount: Double,
+    val currency: Currency,
+    val approx: Boolean,
+    val auto: Boolean,
+    val paidWith: String,
+    val day: String,
+    val freq: ExpenseFreq,
+    val months: List<Int>,
+    val from: String,
+    val until: String?,
+    val note: String,
+) {
+    fun applyTo(e: Expense) = e.copy(name = name, category = category, amount = amount, currency = currency, approx = approx,
+        auto = auto, paidWith = paidWith, day = day, freq = freq, months = months, from = from, until = until, note = note)
 }

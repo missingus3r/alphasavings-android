@@ -276,7 +276,7 @@ fun GoalDialog(
     goal: Goal?, accounts: List<Account>, rate: Double,
     goalCount: Int, otherPercent: Double, available: (Currency) -> Double,
     onDismiss: () -> Unit,
-    onSave: (String, Double, Currency, String, String?, Int, Double?) -> Unit,
+    onSave: (String, Double, Currency, String, String?, Int, Double?, String) -> Unit,
     onDelete: () -> Unit,
 ) {
     val p = LocalPalette.current
@@ -289,6 +289,7 @@ fun GoalDialog(
     val maxPrio = if (goal == null) goalCount + 1 else goalCount
     var prioText by remember { mutableStateOf((goal?.order ?: maxPrio).coerceIn(1, maxPrio).toString()) }
     var pctText by remember { mutableStateOf(goal?.percent?.let { Calc.number(it) } ?: "") }
+    var note by remember { mutableStateOf(goal?.note ?: "") }
     val target = Calc.parseAmount(text)?.takeIf { it > 0 }
     val prio = prioText.toIntOrNull()?.takeIf { it in 1..maxPrio }
     val pct = Calc.parseAmount(pctText)?.takeIf { it in 0.0..100.0 }
@@ -338,6 +339,8 @@ fun GoalDialog(
                                 .clickable { accountId = a?.id }.padding(horizontal = 10.dp, vertical = 6.dp))
                     }
                 }
+                OutlinedTextField(note, { note = it }, label = { Text("Notas (opcional)") }, minLines = 2, maxLines = 6,
+                    modifier = Modifier.fillMaxWidth())
                 if (goal != null) {
                     TextButton(onClick = { confirmDelete = true }) { Text("Borrar meta", color = p.down) }
                 }
@@ -345,7 +348,7 @@ fun GoalDialog(
         },
         confirmButton = {
             TextButton(enabled = name.isNotBlank() && target != null && prio != null && pctOk, onClick = {
-                onSave(name.trim(), target!!, currency, deadline, if (pct != null) null else accountId, prio!!, pct)
+                onSave(name.trim(), target!!, currency, deadline, if (pct != null) null else accountId, prio!!, pct, note.trim())
             }) { Text("Guardar") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },

@@ -1,7 +1,7 @@
 # AlphaSavings para Android
 
 Tus ahorros en un solo lugar: cajas de ahorro, plazos fijos e inversiones, en pesos uruguayos o dólares, con metas
-que te dicen cuánto apartar por mes. Funciona sin internet y se sincroniza con tu propia base MongoDB, la misma que
+que te dicen cuánto apartar por mes, y tus gastos fijos con lo que ya pagaste y lo que falta. Funciona sin internet y se sincroniza con tu propia base MongoDB, la misma que
 usa [AlphaSavings de escritorio](https://github.com/missingus3r/alphasavings). Parte de **AlphaSuite** de
 [Tiny Moon Labs](https://tinymoonlabs.com).
 
@@ -34,6 +34,20 @@ usa [AlphaSavings de escritorio](https://github.com/missingus3r/alphasavings). P
 - Cuentas **agrupadas por banco** en una tarjeta que se abre, con el saldo del banco por moneda.
 - La ganancia estimada y el interés ganado van en una **etiqueta ámbar**, aparte de los ingresos en verde.
 - Cada cuenta con el **color de su tipo** de fondo: caja de ahorro azul, plazo fijo violeta, inversión rosa, con una leyenda arriba de la lista.
+- **Notas en las metas**: un texto libre (de varias líneas) que se ve en la tarjeta de la meta.
+- **Gastos** (pestaña nueva, entre Ahorros y Mercados):
+  - Cada gasto con su tipo, monto en pesos o dólares (o aproximado, con ~), día de pago, tarjeta o cuenta, si se
+    cobra solo (automático) o lo pagás vos (manual), y cada cuánto: todos los meses, algunos meses o una sola vez.
+  - El mes con flechas para moverte: total en pesos y en dólares, lo ya pagado, lo que falta (en rojo solo si está
+    atrasado), el total del año, el promedio por mes y una banda por tipo que sirve de filtro.
+  - La lista del mes ordenada por día, con su estado y el botón **Marcar pagado** (también se puede marcar que no se
+    pagó, o anotar un monto distinto).
+  - **Todos los gastos** agrupados por tipo, con lo que cuesta cada uno por mes, y los **dados de baja** aparte.
+  - Si cambia el precio, elegís desde qué mes rige: los meses de antes quedan con el monto que tenían.
+  - **Métricas**: gráfico de los últimos 12 meses (tocá una barra para ir a ese mes), en qué se va la plata por
+    tipo y por tarjeta, y una tabla con el historial de cada mes.
+  - Los tipos y las tarjetas se agregan o se quitan en **Tipos y tarjetas**. Todas las secciones se pliegan y el
+    ojito oculta los montos también acá.
 
 ## Compilar
 
@@ -52,12 +66,14 @@ gradlew testDebugUnitTest         :: pruebas
 ```
 
 La URI también se puede cargar o cambiar desde la app (Ajustes → Base de datos); queda guardada solo en el teléfono.
-Siempre se usa la base `ahorros`, con las colecciones `cuentas`, `movimientos`, `metas` y `ajustes`.
+Siempre se usa la base `ahorros`, con las colecciones `cuentas`, `movimientos`, `metas` y `ajustes`, y para los
+gastos `gastos`, `gastos_pagos` y `gastos_listas` (las mismas que usa la versión de escritorio).
 
 ## Cómo sincroniza
 
 Todo se guarda primero en el teléfono. Al abrir la app, un ratito después de cada cambio y cada 2 minutos se cruza
-con Mongo: gana el cambio más nuevo (`updatedAt`) y lo borrado queda marcado (`deleted`) para que no vuelva.
+con Mongo: gana el cambio más nuevo (`updatedAt`) y lo borrado queda marcado (`deleted`) para que no vuelva. Si un
+documento de la base no se puede leer, no se pisa. En los gastos se respetan los campos que la app no conoce.
 
 Kotlin + Jetpack Compose, driver oficial de MongoDB para Kotlin (con Netty y dnsjava para que ande en Android) y
 OkHttp para los websockets de Mercados. Los canales de Yahoo no son oficiales y pueden cambiar sin aviso. Nada de

@@ -112,7 +112,7 @@ sealed interface Open {
     data class Expired(val accountId: String) : Open
 }
 
-enum class Tab(val label: String) { SAVINGS("Ahorros"), MARKETS("Mercados"), SETTINGS("Ajustes") }
+enum class Tab(val label: String) { SAVINGS("Ahorros"), EXPENSES("Gastos"), MARKETS("Mercados"), SETTINGS("Ajustes") }
 
 enum class MoveMode(val label: String) { IN("Ingresar"), OUT("Sacar"), SET("Corregir") }
 
@@ -176,11 +176,12 @@ fun AhorrosScreen(app: App, p: Palette, onTheme: (String) -> Unit) {
                             }
                         },
                         actions = {
-                            if (tab == Tab.SAVINGS) IconButton(onClick = {
+                            // El ojito vale para Ahorros y Gastos (es uno solo).
+                            if (tab == Tab.SAVINGS || tab == Tab.EXPENSES) IconButton(onClick = {
                                 Privacy.hidden = !Privacy.hidden
                                 app.prefs.edit().putBoolean("hideAmounts", Privacy.hidden).apply()
                             }) { Icon(if (Privacy.hidden) EyeOffIcon else EyeIcon, if (Privacy.hidden) "Mostrar montos" else "Ocultar montos") }
-                            if (tab == Tab.SAVINGS) IconButton(onClick = {
+                            if (tab == Tab.SAVINGS || tab == Tab.EXPENSES) IconButton(onClick = {
                                 scope.launch { app.rates.refresh(force = true) }
                                 scope.launch { app.sync.run() }
                             }) { Icon(Icons.Default.Refresh, "Sincronizar") }
@@ -215,6 +216,7 @@ fun AhorrosScreen(app: App, p: Palette, onTheme: (String) -> Unit) {
                         closedOpen = closedOpen,
                         onToggleClosed = { closedOpen = !closedOpen; app.prefs.edit().putBoolean("closedOpen", closedOpen).apply() },
                         pad = pad) { open = it }
+                    Tab.EXPENSES -> GastosScreen(app, snap, rate.uyuPerUsd, rate.at, today, pad)
                     Tab.MARKETS -> MarketsScreen(app, rate, pad)
                     Tab.SETTINGS -> SettingsScreen(app, p, pad, onTheme)
                 }
@@ -234,8 +236,8 @@ fun AhorrosScreen(app: App, p: Palette, onTheme: (String) -> Unit) {
                     otherPercent = Calc.assignedPercent(snap.goals.filter { it.id != o.goal?.id }),
                     available = { cur -> Calc.available(snap, cur, rate.uyuPerUsd, today, emergencyPct) },
                     onDismiss = { open = null },
-                    onSave = { name, target, cur, deadline, acc, prio, pct ->
-                        app.store.saveGoal(o.goal?.id, name, target, cur, deadline, acc, prio, pct); open = null
+                    onSave = { name, target, cur, deadline, acc, prio, pct, note ->
+                        app.store.saveGoal(o.goal?.id, name, target, cur, deadline, acc, prio, pct, note); open = null
                     },
                     onDelete = { o.goal?.let { app.store.deleteGoal(it.id) }; open = null })
                 is Open.Detail -> snap.accounts.find { it.id == o.accountId && !it.deleted }?.let { acc ->
@@ -658,6 +660,8 @@ private fun GoalCard(s: io.github.missingus3r.alphasavings.logic.GoalStatus, acc
             g.percent?.let { Text("Recibe el ${Calc.number(it)} % de los ahorros", color = p.accentText, fontSize = 13.sp) }
             Text("Para el $deadline · ${Calc.timeLeft(s.daysLeft)}" + (account?.let { " · solo ${it.bank}" } ?: ""),
                 color = if (s.overdue) p.down else p.muted, fontSize = 13.sp)
+            if (g.note.isNotBlank()) Text(g.note, color = p.muted, fontSize = 13.sp, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
+                maxLines = 4, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(4.dp))
             LinearProgressIndicator(
                 progress = { s.progress.toFloat() },
@@ -821,6 +825,7 @@ fun copy(ctx: Context, text: String) {
 /** Íconos de las pestañas (los de material-icons-core no traen uno de mercados). */
 fun Tab.icon(): androidx.compose.ui.graphics.vector.ImageVector = when (this) {
     Tab.SAVINGS -> SavingsIcon
+    Tab.EXPENSES -> ReceiptIcon
     Tab.SETTINGS -> Icons.Default.Settings
     Tab.MARKETS -> MarketsIcon
 }
