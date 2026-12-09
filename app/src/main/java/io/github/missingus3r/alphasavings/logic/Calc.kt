@@ -128,6 +128,17 @@ object Calc {
         a.kind == Account.Kind.TERM && !isClosed(a) && end != null && !end.isAfter(today) && balance(a.id, snap.movements) > 0.005
     }
 
+    /**
+     * El plazo sigue vencido igual que cuando se abrió el diálogo (mismo vencimiento, sin cerrar, con plata).
+     * Evita resolverlo dos veces con datos viejos (la PC ya lo extendió o lo cerró).
+     */
+    fun canResolve(snap: Snapshot, id: String, expectedEnd: String?, today: LocalDate): Boolean =
+        expiredTerms(snap, today).any { it.id == id && it.endDate == expectedEnd }
+
+    /** Metas atadas a una cuenta que se cierra: pasan a la cuenta a la que fue la plata. Devuelve solo las que cambian. */
+    fun retargetGoals(goals: List<Goal>, fromId: String, toId: String): List<Goal> =
+        goals.filter { !it.deleted && it.accountId == fromId }.map { it.copy(accountId = toId) }
+
     /** Nombre de banco comparable: sin espacios de más ni mayúsculas. */
     fun bankKey(bank: String): String = bank.trim().replace(Regex("\\s+"), " ").lowercase(Locale.ROOT)
 
@@ -142,7 +153,8 @@ object Calc {
     }
 
     fun closeTargets(snap: Snapshot, term: Account): CloseTargets {
-        val options = byOrder(snap.accounts).filter { it.id != term.id && !isClosed(it) && it.currency == term.currency }
+        // Solo cajas: en un plazo fijo o una inversión la plata «rendiría» desde su fecha de inicio, de golpe.
+        val options = byOrder(snap.accounts).filter { it.id != term.id && !isClosed(it) && it.currency == term.currency && it.kind == Account.Kind.SAVINGS }
         val preferred = options.firstOrNull { it.kind == Account.Kind.SAVINGS && bankKey(it.bank) == bankKey(term.bank) }
         return CloseTargets(preferred, options)
     }

@@ -65,6 +65,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
 import io.github.missingus3r.alphasavings.App
 import io.github.missingus3r.alphasavings.data.Account
@@ -139,8 +141,10 @@ fun AhorrosScreen(app: App, p: Palette, onTheme: (String) -> Unit) {
         // La copia más nueva (la tienda se actualiza al toque, antes que `snap`).
         Calc.expiredTerms(app.store.snap.value, LocalDate.now()).firstOrNull { it.id !in snoozed }?.let { open = Open.Expired(it.id) }
     }
+    // Después de la primera sync (bien o mal), para no preguntar por uno que ya se resolvió en la PC. Tope de 10 s.
     LaunchedEffect(Unit) {
-        delay(600)
+        withTimeoutOrNull(10_000) { app.sync.state.first { it is SyncState.Ok || it is SyncState.Failed } }
+        delay(300)
         if (open == null) askNextExpired()
     }
 
@@ -238,10 +242,14 @@ fun AhorrosScreen(app: App, p: Palette, onTheme: (String) -> Unit) {
                         onDeleteAccount = { app.store.deleteAccount(acc.id); open = null })
                 } ?: run { open = null }
                 is Open.Expired -> snap.accounts.find { it.id == o.accountId && !it.deleted }?.let { acc ->
+                    // El vencimiento que se ve al abrir: si al confirmar ya cambió, la tienda no hace nada.
+                    val shownEnd = remember(acc.id) { acc.endDate }
+                    val ctx = LocalContext.current
+                    val stale = { Toast.makeText(ctx, "Este plazo fijo ya se resolvió (quizás desde la PC).", Toast.LENGTH_LONG).show() }
                     ExpiredDialog(acc, snap, today, onDismiss = { open = null },
                         onLater = { snoozed = snoozed + acc.id; open = null; askNextExpired() },
-                        onExtend = { r, end -> app.store.extendTerm(acc.id, r, end); open = null; askNextExpired() },
-                        onClose = { target -> app.store.closeTerm(acc.id, target); open = null; askNextExpired() })
+                        onExtend = { r, end -> if (!app.store.extendTerm(acc.id, r, end, shownEnd)) stale(); open = null; askNextExpired() },
+                        onClose = { target -> if (!app.store.closeTerm(acc.id, target, shownEnd)) stale(); open = null; askNextExpired() })
                 } ?: run { open = null }
                 is Open.EditMovement -> snap.accounts.find { it.id == o.accountId }?.let { acc ->
                     EditMovementDialog(acc, o.movement, onDismiss = { open = Open.Detail(acc.id) },

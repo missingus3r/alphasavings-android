@@ -66,47 +66,67 @@ class Store(private val file: File) {
         return Movement(newId(), a.id, interest, Movement.Kind.SET, t, "Interés del plazo fijo (venció el $venc)", t)
     }
 
-    /** Extiende un plazo vencido: suma el interés al capital y arranca de nuevo desde que venció. */
-    fun extendTerm(id: String, rate: Double, end: String) = edit { s ->
-        val a = s.accounts.find { it.id == id && !it.deleted && it.kind == Account.Kind.TERM } ?: return@edit s
-        val start = a.endDate ?: return@edit s
-        val t = now()
-        val extra = listOfNotNull(interestMovement(a, s.movements, t))
-        s.copy(
-            movements = s.movements + extra,
-            accounts = s.accounts.upsert(a.copy(startDate = start, endDate = end, rate = rate, updatedAt = t)),
-        )
+    /**
+     * Extiende un plazo vencido: suma el interés al capital y arranca de nuevo desde que venció.
+     * `expectedEnd` es el vencimiento que mostraba el diálogo: si cambió (la PC ya lo resolvió), no hace nada.
+     * Devuelve si lo hizo.
+     */
+    fun extendTerm(id: String, rate: Double, end: String, expectedEnd: String?): Boolean {
+        var ok = false
+        edit { s ->
+            if (!Calc.canResolve(s, id, expectedEnd, LocalDate.now())) return@edit s
+            val a = s.accounts.first { it.id == id }
+            val start = a.endDate ?: return@edit s
+            val t = now()
+            val extra = listOfNotNull(interestMovement(a, s.movements, t))
+            ok = true
+            s.copy(
+                movements = s.movements + extra,
+                accounts = s.accounts.upsert(a.copy(startDate = start, endDate = end, rate = rate, updatedAt = t)),
+            )
+        }
+        return ok
     }
 
     /**
      * Cierra un plazo vencido: suma el interés, pasa todo a `targetId` (null = una caja nueva del mismo
-     * banco y moneda) con una transferencia, y lo marca cerrado. Todo en un solo cambio.
+     * banco y moneda) con una transferencia, mueve ahí las metas atadas al plazo y lo marca cerrado.
+     * Todo en un solo cambio. Si el vencimiento ya no es `expectedEnd` (la PC lo resolvió), no hace nada.
+     * Devuelve si lo hizo.
      */
-    fun closeTerm(id: String, targetId: String?) = edit { s ->
-        val a = s.accounts.find { it.id == id && !it.deleted && it.kind == Account.Kind.TERM } ?: return@edit s
-        val t = now()
-        var accounts = s.accounts
-        val to = if (targetId == null) {
-            val caja = Account(newId(), a.bank.trim(), "", a.currency, t, t, kind = Account.Kind.SAVINGS)
-            accounts = accounts + caja
-            caja.id
-        } else {
-            if (Calc.closeTargets(s, a).options.none { it.id == targetId }) return@edit s
-            targetId
-        }
-        val interest = interestMovement(a, s.movements, t)
-        val amount = Math.round((Calc.balance(a.id, s.movements) + (interest?.amount ?: 0.0)) * 100) / 100.0
-        val transfer = if (amount > 0.005) {
-            val tid = newId()
-            listOf(
-                Movement(newId(), a.id, -amount, Movement.Kind.OUT, t, "Cierre del plazo fijo", t, transferId = tid),
-                Movement(newId(), to, amount, Movement.Kind.IN, t, "Desde el plazo fijo ${a.bank.trim()}", t, transferId = tid),
+    fun closeTerm(id: String, targetId: String?, expectedEnd: String?): Boolean {
+        var ok = false
+        edit { s ->
+            if (!Calc.canResolve(s, id, expectedEnd, LocalDate.now())) return@edit s
+            val a = s.accounts.first { it.id == id }
+            val t = now()
+            var accounts = s.accounts
+            val to: String = if (targetId == null) {
+                val caja = Account(newId(), a.bank.trim(), "", a.currency, t, t, kind = Account.Kind.SAVINGS)
+                accounts = accounts + caja
+                caja.id
+            } else {
+                if (Calc.closeTargets(s, a).options.none { it.id == targetId }) return@edit s
+                targetId
+            }
+            val interest = interestMovement(a, s.movements, t)
+            val amount = Math.round((Calc.balance(a.id, s.movements) + (interest?.amount ?: 0.0)) * 100) / 100.0
+            val transfer = if (amount > 0.005) {
+                val tid = newId()
+                listOf(
+                    Movement(newId(), a.id, -amount, Movement.Kind.OUT, t, "Cierre del plazo fijo", t, transferId = tid),
+                    Movement(newId(), to, amount, Movement.Kind.IN, t, "Desde el plazo fijo ${a.bank.trim()}", t, transferId = tid),
+                )
+            } else emptyList()
+            val moved = Calc.retargetGoals(s.goals, a.id, to).associateBy { it.id }
+            ok = true
+            s.copy(
+                movements = s.movements + listOfNotNull(interest) + transfer,
+                accounts = accounts.map { if (it.id == a.id) it.copy(closedAt = t, updatedAt = t) else it },
+                goals = s.goals.map { g -> moved[g.id]?.copy(updatedAt = t) ?: g },
             )
-        } else emptyList()
-        s.copy(
-            movements = s.movements + listOfNotNull(interest) + transfer,
-            accounts = accounts.map { if (it.id == a.id) it.copy(closedAt = t, updatedAt = t) else it },
-        )
+        }
+        return ok
     }
 
     /** Borra la cuenta y sus movimientos. */

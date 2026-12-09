@@ -1,6 +1,7 @@
 package io.github.missingus3r.alphasavings.logic
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -311,5 +312,33 @@ class CalcTest {
         val r2 = Calc.closeTargets(s1.copy(accounts = s1.accounts + cajaUsdItau + closed), t)
         assertEquals("c3", r2.preferred?.id)
         assertEquals(listOf("c2", "c3"), r2.options.map { it.id })
+    }
+
+    @Test fun closeTargetsOnlySavings() {
+        val t = bankAcc("t", "Itaú", kind = Account.Kind.TERM)
+        val otroPf = bankAcc("p", "Itaú", kind = Account.Kind.TERM, createdAt = 1)
+        val inv = bankAcc("i", "Itaú", kind = Account.Kind.INVEST, createdAt = 2)
+        val caja = bankAcc("c", "BROU", createdAt = 3)
+        assertEquals(listOf("c"), Calc.closeTargets(Snapshot(listOf(t, otroPf, inv, caja)), t).options.map { it.id })
+    }
+
+    @Test fun canResolveOnlyIfStillDueAsShown() {
+        val t = term(10.0, "2026-01-01", "2026-07-01")
+        val ms = listOf(mov("1", "t", 100_000.0, 1))
+        val today = LocalDate.of(2026, 12, 8)
+        fun snap(a: Account, m: List<Movement> = ms) = Snapshot(listOf(a), m)
+        assertTrue(Calc.canResolve(snap(t), "t", "2026-07-01", today))
+        assertFalse(Calc.canResolve(snap(t.copy(closedAt = 5)), "t", "2026-07-01", today))
+        assertFalse(Calc.canResolve(snap(t.copy(startDate = "2026-07-01", endDate = "2027-01-01")), "t", "2026-07-01", today))
+        assertFalse(Calc.canResolve(snap(t, emptyList()), "t", "2026-07-01", today))
+        assertFalse(Calc.canResolve(snap(t.copy(deleted = true)), "t", "2026-07-01", today))
+        assertFalse(Calc.canResolve(snap(t), "otro", "2026-07-01", today))
+    }
+
+    @Test fun retargetGoalsMovesOnlyLiveGoalsOfTheTerm() {
+        val goals = listOf(goal(1.0, Currency.UYU, "2027-01-01", "t").copy(id = "g1"),
+            goal(1.0, Currency.UYU, "2027-01-01", "x").copy(id = "g2"),
+            goal(1.0, Currency.UYU, "2027-01-01", "t").copy(id = "g3", deleted = true))
+        assertEquals(listOf("g1" to "caja"), Calc.retargetGoals(goals, "t", "caja").map { it.id to it.accountId })
     }
 }
