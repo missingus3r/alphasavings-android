@@ -256,8 +256,10 @@ private fun SyncLine(s: SyncState) {
 private fun hhmm(t: Long) = java.text.SimpleDateFormat("HH:mm", Locale.getDefault()).format(java.util.Date(t))
 
 @Composable
-fun sortedAccounts(snap: Snapshot) =
-    snap.accounts.filter { !it.deleted }.sortedWith(compareBy({ it.order ?: Int.MAX_VALUE }, { it.createdAt }))
+fun sortedAccounts(snap: Snapshot) = Calc.byOrder(snap.accounts).filter { !Calc.isClosed(it) }
+
+/** Cerradas, la más reciente primero. */
+fun closedAccounts(snap: Snapshot) = Calc.byOrder(snap.accounts).filter { Calc.isClosed(it) }.sortedByDescending { it.closedAt ?: 0L }
 
 fun sortedGoals(snap: Snapshot) =
     snap.goals.filter { !it.deleted }.sortedWith(compareBy({ it.order ?: Int.MAX_VALUE }, { it.deadline }))

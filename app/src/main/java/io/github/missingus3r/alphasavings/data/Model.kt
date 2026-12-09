@@ -42,6 +42,8 @@ data class Account(
     val order: Int? = null,
     /** Inversión: true = interés compuesto (se capitaliza cada día); false = simple. null = compuesto (cuentas de antes). */
     val compound: Boolean? = null,
+    /** Cuenta cerrada (ms): no se borra, queda en «Cerradas» con su historial y saldo 0. */
+    val closedAt: Long? = null,
 ) : Synced {
     enum class Kind(val label: String) { SAVINGS("Caja de ahorro"), TERM("Plazo fijo"), INVEST("Inversión") }
 }
@@ -62,6 +64,8 @@ data class Movement(
     override val deleted: Boolean = false,
     /** Retiro que sale del fondo de emergencia: baja solo el fondo, no lo de las metas. */
     val fromEmergency: Boolean = false,
+    /** Los dos lados de una transferencia (sale de una cuenta, entra a otra) comparten este id. El reparto los ignora. */
+    val transferId: String? = null,
 ) : Synced {
     enum class Kind { IN, OUT, SET }
 }

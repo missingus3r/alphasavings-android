@@ -42,6 +42,15 @@ data class Yield(
     val value get() = capital + earned
 }
 
+/** Cuentas de un mismo banco, juntas. `bank` es como está escrito en la primera. */
+data class BankGroup(val key: String, val bank: String, val accounts: List<Account>)
+
+/** Extender un plazo vencido: desde el vencimiento viejo, con el mismo plazo, sumando el interés. */
+data class ExtendPlan(val interest: Double, val start: LocalDate, val end: LocalDate, val days: Long)
+
+/** A dónde puede ir la plata al cerrar un plazo: la caja del mismo banco (si hay) y todas las de la misma moneda. */
+data class CloseTargets(val preferred: Account?, val options: List<Account>)
+
 /** Cuentas puras, sin Android: todo lo que muestra la app sale de acá. */
 object Calc {
     const val DAYS_PER_MONTH = 365.25 / 12
@@ -82,6 +91,7 @@ object Calc {
         val capital = balance(a.id, ms)
         val start = date(a.startDate) ?: date(java.time.Instant.ofEpochMilli(a.createdAt).atZone(java.time.ZoneId.systemDefault()).toLocalDate().toString())!!
         val r = a.rate / 100
+        if (isClosed(a)) return Yield(capital, 0.0, null, null)
         return when (a.kind) {
             Account.Kind.SAVINGS -> Yield(capital, 0.0, null, null)
             Account.Kind.TERM -> {
@@ -105,6 +115,37 @@ object Calc {
 
     /** Inversión con interés compuesto: sin el dato (cuentas de antes) cuenta como compuesta. */
     fun isCompound(a: Account): Boolean = a.compound != false
+
+    fun isClosed(a: Account): Boolean = a.closedAt != null
+
+    /** Cuentas vivas en el orden de la lista (el manual; sin orden, por fecha de creación). */
+    fun byOrder(accounts: List<Account>): List<Account> =
+        accounts.filter { !it.deleted }.sortedWith(compareBy({ it.order ?: Int.MAX_VALUE }, { it.createdAt }))
+
+    /** Plazos fijos que vencieron y todavía tienen plata: vivos, sin cerrar, con vencimiento hasta hoy. */
+    fun expiredTerms(snap: Snapshot, today: LocalDate): List<Account> = byOrder(snap.accounts).filter { a ->
+        val end = date(a.endDate)
+        a.kind == Account.Kind.TERM && !isClosed(a) && end != null && !end.isAfter(today) && balance(a.id, snap.movements) > 0.005
+    }
+
+    /** Nombre de banco comparable: sin espacios de más ni mayúsculas. */
+    fun bankKey(bank: String): String = bank.trim().replace(Regex("\\s+"), " ").lowercase(Locale.ROOT)
+
+    /** Agrupa cuentas ya ordenadas por banco, en el orden en que aparece cada banco. */
+    fun groupByBank(accounts: List<Account>): List<BankGroup> =
+        accounts.groupBy { bankKey(it.bank) }.map { (key, list) -> BankGroup(key, list.first().bank.trim(), list) }
+
+    fun extendPlan(a: Account, ms: List<Movement>, today: LocalDate): ExtendPlan {
+        val start = date(a.endDate) ?: today
+        val days = max(1L, ChronoUnit.DAYS.between(date(a.startDate) ?: start, start))
+        return ExtendPlan(yieldOf(a, ms, start).earned, start, start.plusDays(days), days)
+    }
+
+    fun closeTargets(snap: Snapshot, term: Account): CloseTargets {
+        val options = byOrder(snap.accounts).filter { it.id != term.id && !isClosed(it) && it.currency == term.currency }
+        val preferred = options.firstOrNull { it.kind == Account.Kind.SAVINGS && bankKey(it.bank) == bankKey(term.bank) }
+        return CloseTargets(preferred, options)
+    }
 
     /** Lo que vale la cuenta hoy: capital más lo que rindió. */
     fun value(a: Account, ms: List<Movement>, today: LocalDate): Double = yieldOf(a, ms, today).value
@@ -174,7 +215,7 @@ object Calc {
             g.keys.forEach { g[it] = g[it]!! * (1 - f) }
         }
 
-        snap.movements.filter { !it.deleted && cur.containsKey(it.accountId) }
+        snap.movements.filter { !it.deleted && it.transferId == null && cur.containsKey(it.accountId) }
             .sortedWith(compareBy({ it.at }, { it.updatedAt }))
             .forEach { m ->
                 val v = convert(m.amount, cur[m.accountId]!!, Currency.UYU, rate)

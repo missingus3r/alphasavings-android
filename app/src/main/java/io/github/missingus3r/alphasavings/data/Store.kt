@@ -4,7 +4,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.json.Json
+import io.github.missingus3r.alphasavings.logic.Calc
 import java.io.File
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 import java.util.UUID
 
 /**
@@ -53,6 +56,57 @@ class Store(private val file: File) {
             startDate = startDate, endDate = endDate, compound = comp, updatedAt = now())
             ?: Account(newId(), bank, number, currency, now(), now(), kind = kind, rate = rate, startDate = startDate, endDate = endDate, compound = comp)
         s.copy(accounts = s.accounts.upsert(a))
+    }
+
+    /** El interés de un plazo vencido, como corrección (no es plata nueva: ya contaba en el total). Null si no hay. */
+    private fun interestMovement(a: Account, ms: List<Movement>, t: Long): Movement? {
+        val interest = Math.round(Calc.extendPlan(a, ms, LocalDate.now()).interest * 100) / 100.0
+        if (interest <= 0.005) return null
+        val venc = a.endDate?.let { runCatching { LocalDate.parse(it).format(DateTimeFormatter.ofPattern("dd/MM/yyyy")) }.getOrNull() } ?: ""
+        return Movement(newId(), a.id, interest, Movement.Kind.SET, t, "Interés del plazo fijo (venció el $venc)", t)
+    }
+
+    /** Extiende un plazo vencido: suma el interés al capital y arranca de nuevo desde que venció. */
+    fun extendTerm(id: String, rate: Double, end: String) = edit { s ->
+        val a = s.accounts.find { it.id == id && !it.deleted && it.kind == Account.Kind.TERM } ?: return@edit s
+        val start = a.endDate ?: return@edit s
+        val t = now()
+        val extra = listOfNotNull(interestMovement(a, s.movements, t))
+        s.copy(
+            movements = s.movements + extra,
+            accounts = s.accounts.upsert(a.copy(startDate = start, endDate = end, rate = rate, updatedAt = t)),
+        )
+    }
+
+    /**
+     * Cierra un plazo vencido: suma el interés, pasa todo a `targetId` (null = una caja nueva del mismo
+     * banco y moneda) con una transferencia, y lo marca cerrado. Todo en un solo cambio.
+     */
+    fun closeTerm(id: String, targetId: String?) = edit { s ->
+        val a = s.accounts.find { it.id == id && !it.deleted && it.kind == Account.Kind.TERM } ?: return@edit s
+        val t = now()
+        var accounts = s.accounts
+        val to = if (targetId == null) {
+            val caja = Account(newId(), a.bank.trim(), "", a.currency, t, t, kind = Account.Kind.SAVINGS)
+            accounts = accounts + caja
+            caja.id
+        } else {
+            if (Calc.closeTargets(s, a).options.none { it.id == targetId }) return@edit s
+            targetId
+        }
+        val interest = interestMovement(a, s.movements, t)
+        val amount = Math.round((Calc.balance(a.id, s.movements) + (interest?.amount ?: 0.0)) * 100) / 100.0
+        val transfer = if (amount > 0.005) {
+            val tid = newId()
+            listOf(
+                Movement(newId(), a.id, -amount, Movement.Kind.OUT, t, "Cierre del plazo fijo", t, transferId = tid),
+                Movement(newId(), to, amount, Movement.Kind.IN, t, "Desde el plazo fijo ${a.bank.trim()}", t, transferId = tid),
+            )
+        } else emptyList()
+        s.copy(
+            movements = s.movements + listOfNotNull(interest) + transfer,
+            accounts = accounts.map { if (it.id == a.id) it.copy(closedAt = t, updatedAt = t) else it },
+        )
     }
 
     /** Borra la cuenta y sus movimientos. */

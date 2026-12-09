@@ -229,4 +229,87 @@ class CalcTest {
         assertEquals(300.0, a.fund, 1e-6)   // el fondo llega a su 20 % del total (1.500)
         assertEquals(1200.0, Calc.goal(g, snap, 40.0, today, 20.0).saved, 1e-6)
     }
+
+    // ---- Vencimientos, transferencias y bancos (los mismos casos que calc.test.ts del escritorio).
+
+    private val jan2026 = java.time.LocalDate.parse("2026-01-01").atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+    private val autoGoal = Goal("g", "Auto", 12000.0, Currency.UYU, "2027-01-01", null, 0, 0, order = 1, percent = 100.0)
+    private fun bankAcc(id: String, bank: String = "B", cur: Currency = Currency.UYU, kind: Account.Kind = Account.Kind.SAVINGS, createdAt: Long = 0) =
+        Account(id, bank, "", cur, createdAt, 0, kind = kind)
+    private fun inMov(id: String, acc: String, amount: Double, at: Long, transferId: String? = null) =
+        Movement(id, acc, amount, if (amount >= 0) Movement.Kind.IN else Movement.Kind.OUT, at, "", at, transferId = transferId)
+
+    @Test fun transferDoesNotChangeTheSplit() {
+        val accounts = listOf(bankAcc("a1"), bankAcc("a2"))
+        val today = LocalDate.of(2026, 12, 8)
+        val base = listOf(inMov("1", "a1", 1000.0, jan2026))
+        val r0 = Calc.allocate(Snapshot(accounts, base, listOf(autoGoal)), 40.0, 20.0, 50.0, today)
+        val moved = base + inMov("2", "a1", -400.0, jan2026 + 5, "t") + inMov("3", "a2", 400.0, jan2026 + 5, "t")
+        val r1 = Calc.allocate(Snapshot(accounts, moved, listOf(autoGoal)), 40.0, 20.0, 50.0, today)
+        assertEquals(r0.fund, r1.fund, 1e-6)
+        assertEquals(r0.goals["g"]!!, r1.goals["g"]!!, 1e-6)
+    }
+
+    @Test fun orphanTransferIsIgnoredWithoutBreaking() {
+        val snap = Snapshot(listOf(bankAcc("a1")), listOf(inMov("1", "a1", 1000.0, jan2026), inMov("2", "a1", -400.0, jan2026 + 5, "t")), listOf(autoGoal))
+        val today = LocalDate.of(2026, 12, 8)
+        val r = Calc.allocate(snap, 40.0, 20.0, 50.0, today)
+        assertEquals(Calc.total(snap, Currency.UYU, 40.0, today), r.fund + r.goals["g"]!!, 1e-6)
+    }
+
+    @Test fun closedAccountDoesNotYield() {
+        val t = term(10.0, "2026-01-01", "2026-12-31").copy(closedAt = 5)
+        val y = Calc.yieldOf(t, listOf(mov("1", "t", 100_000.0, 1)), LocalDate.of(2026, 7, 1))
+        assertEquals(0.0, y.earned, 0.0)
+        assertNull(y.atMaturity)
+        assertNull(y.daysToEnd)
+        assertTrue(Calc.isClosed(t))
+        assertTrue(!Calc.isClosed(bankAcc("x")))
+    }
+
+    @Test fun lastChangeCountsTransfers() {
+        val ms = listOf(inMov("1", "a1", 500.0, 1), inMov("2", "a1", -100.0, 2, "t"))
+        assertEquals("2", Calc.lastChange("a1", ms)!!.movement.id)
+    }
+
+    @Test fun expiredTermsOnlyLiveOpenDueAndWithMoney() {
+        val today = LocalDate.of(2026, 12, 8)
+        fun t(id: String, end: String? = "2026-12-08", closedAt: Long? = null, deleted: Boolean = false) =
+            Account(id, "B", "", Currency.UYU, 0, 0, deleted = deleted, kind = Account.Kind.TERM, rate = 5.0, startDate = "2026-06-01", endDate = end, closedAt = closedAt)
+        val accounts = listOf(t("hoy"), t("sinFecha", end = null), t("vacio"), t("cerrado", closedAt = 1), t("borrado", deleted = true), t("manana", end = "2026-12-09"), bankAcc("caja"))
+        val ms = accounts.filter { it.id != "vacio" }.map { inMov("m-${it.id}", it.id, 1000.0, 1) }
+        assertEquals(listOf("hoy"), Calc.expiredTerms(Snapshot(accounts, ms), today).map { it.id })
+    }
+
+    @Test fun banksGroupIgnoringCaseAndSpacesInOrder() {
+        assertEquals(Calc.bankKey("brou"), Calc.bankKey("  BROU "))
+        assertEquals("banco itaú", Calc.bankKey("Banco   Itaú"))
+        val gs = Calc.groupByBank(listOf(bankAcc("1", "BROU"), bankAcc("2", "Itaú"), bankAcc("3", "brou ")))
+        assertEquals(listOf("BROU", "Itaú"), gs.map { it.bank })
+        assertEquals(listOf("1", "3"), gs[0].accounts.map { it.id })
+    }
+
+    @Test fun extendStartsAtMaturityWithSameLength() {
+        val t = term(10.0, "2026-01-01", "2026-07-01")
+        val p = Calc.extendPlan(t, listOf(mov("1", "t", 100_000.0, 1)), LocalDate.of(2026, 12, 8))
+        assertEquals(LocalDate.of(2026, 7, 1), p.start)
+        assertEquals(181L, p.days)
+        assertEquals(LocalDate.of(2026, 12, 29), p.end)
+        assertEquals(100_000 * 0.1 * 181 / 365, p.interest, 1e-6)
+    }
+
+    @Test fun closeTargetsSameBankAndCurrencyFirst() {
+        val t = bankAcc("t", "Itaú", Currency.USD, Account.Kind.TERM)
+        val cajaUyuItau = bankAcc("c1", "Itaú", Currency.UYU, createdAt = 1)
+        val cajaUsdBrou = bankAcc("c2", "BROU", Currency.USD, createdAt = 2)
+        val s1 = Snapshot(listOf(t, cajaUyuItau, cajaUsdBrou))
+        val r1 = Calc.closeTargets(s1, t)
+        assertNull(r1.preferred)
+        assertEquals(listOf("c2"), r1.options.map { it.id })
+        val cajaUsdItau = bankAcc("c3", " itaú", Currency.USD, createdAt = 3)
+        val closed = bankAcc("x", "Itaú", Currency.USD, createdAt = 4).copy(closedAt = 1)
+        val r2 = Calc.closeTargets(s1.copy(accounts = s1.accounts + cajaUsdItau + closed), t)
+        assertEquals("c3", r2.preferred?.id)
+        assertEquals(listOf("c2", "c3"), r2.options.map { it.id })
+    }
 }
