@@ -342,6 +342,17 @@ class CalcTest {
         assertEquals(listOf("g1" to "caja"), Calc.retargetGoals(goals, "t", "caja").map { it.id to it.accountId })
     }
 
+    @Test fun reorderByBankKeepsBanksTogether() {
+        assertEquals(listOf("b", "c", "a"), Calc.moveIn(listOf("a", "b", "c"), 0, 2))
+        assertEquals(listOf("a", "b"), Calc.moveIn(listOf("a", "b"), 0, 5))
+        val accs = listOf(bankAcc("1", "BROU"), bankAcc("2", "Itaú"), bankAcc("3", "brou "), bankAcc("4", "Itaú"))
+        val chosen = listOf(listOf("4", "2"), listOf("3", "1"))
+        val flat = Calc.flatOrder(chosen)
+        assertEquals(listOf("4", "2", "3", "1"), flat)
+        val reordered = accs.map { it.copy(order = flat.indexOf(it.id)) }
+        assertEquals(chosen, Calc.groupByBank(Calc.byOrder(reordered)).map { g -> g.accounts.map { it.id } })
+    }
+
     @Test fun extendLateProposesAnEndAfterToday() {
         val t = term(10.0, "2026-01-01", "2026-01-31")
         val p = Calc.extendPlan(t, listOf(mov("1", "t", 1000.0, 1)), LocalDate.of(2026, 4, 15))

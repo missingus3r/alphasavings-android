@@ -139,6 +139,15 @@ object Calc {
     fun retargetGoals(goals: List<Goal>, fromId: String, toId: String): List<Goal> =
         goals.filter { !it.deleted && it.accountId == fromId }.map { it.copy(accountId = toId) }
 
+    /** Una copia de la lista con el elemento `from` movido a `to` (fuera de rango: igual que antes). */
+    fun <T> moveIn(list: List<T>, from: Int, to: Int): List<T> {
+        if (from == to || from !in list.indices || to !in list.indices) return list
+        return list.toMutableList().apply { add(to, removeAt(from)) }
+    }
+
+    /** El orden a guardar al ordenar por bancos: banco por banco, cada uno con sus cuentas en el orden elegido. */
+    fun flatOrder(banks: List<List<String>>): List<String> = banks.flatten()
+
     /** Nombre de banco comparable: sin espacios de más ni mayúsculas. */
     fun bankKey(bank: String): String = bank.trim().replace(Regex("\\s+"), " ").lowercase(Locale.ROOT)
 

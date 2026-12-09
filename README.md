@@ -23,7 +23,7 @@ usa [AlphaSavings de escritorio](https://github.com/missingus3r/alphasavings). P
 - **Mercados**: cripto (Binance), bolsa y metales (Yahoo Finance) en vivo, con el gramo de oro y plata en pesos.
 - **Ajustes**: 16 temas de colores planos (las letras salen solas en negro o blanco según el fondo, para que siempre contrasten), probar la conexión a la base y cambiar su dirección.
 - Responsive: en tablet o apaisado las tarjetas se acomodan en columnas.
-- **Ordenar** cuentas y metas arrastrando (⇅); en las metas, el orden es la **prioridad** (#1, #2…).
+- **Ordenar** metas arrastrando (⇅), y las cuentas **por banco** con flechas (primero los bancos y, dentro de cada uno, sus cuentas); en las metas, el orden es la **prioridad** (#1, #2…).
 - **Metas con %** de los ahorros y **reparto inteligente** de cada ingreso: primero la cuota del mes de cada meta por prioridad, después se repone el fondo de emergencia y el resto adelanta las metas (con un piso mínimo para el fondo).
 - **Fondo de emergencia** (% del total, sincronizado en la colección `ajustes`): un retiro general baja todo en proporción, uno "del fondo" baja solo el fondo.
 - **Corregir** montos o movimientos sin que cuenten como ingreso o retiro.

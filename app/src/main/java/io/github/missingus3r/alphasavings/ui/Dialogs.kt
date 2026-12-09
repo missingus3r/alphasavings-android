@@ -752,6 +752,70 @@ fun ReorderSheet(title: String, items: List<Pair<String, String>>, numbered: Boo
 }
 
 
+/** Un banco en la hoja de ordenar: sus cuentas (id y texto) en el orden elegido. */
+private data class ReorderBank(val key: String, val bank: String, val items: List<Pair<String, String>>)
+
+/**
+ * Ordenar cuentas ahora que van agrupadas: se ordenan los bancos y, dentro de cada banco con varias
+ * cuentas, sus cuentas (sin sacarlas del banco), con flechas. Se guarda banco por banco.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun BankReorderSheet(accounts: List<Account>, onDismiss: () -> Unit, onDone: (List<String>) -> Unit) {
+    val p = LocalPalette.current
+    fun label(a: Account) = a.kind.label + " · " + a.currency.symbol + (if (a.number.isNotBlank()) " · ${a.number}" else "")
+    var banks by remember {
+        mutableStateOf(Calc.groupByBank(accounts).map { g -> ReorderBank(g.key, g.bank.ifBlank { "Sin banco" }, g.accounts.map { it.id to label(it) }) })
+    }
+
+    TrackModal()
+
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = p.bg) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Ordenar cuentas", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Text("Ordená los bancos y, dentro de cada uno, sus cuentas.", color = p.muted, fontSize = 13.sp, modifier = Modifier.padding(bottom = 6.dp))
+            banks.forEachIndexed { i, b ->
+                val many = b.items.size > 1
+                ReorderRow(
+                    text = b.bank, extra = if (many) "${b.items.size} cuentas" else b.items[0].second, bold = true,
+                    canUp = i > 0, canDown = i < banks.lastIndex,
+                    onUp = { banks = Calc.moveIn(banks, i, i - 1) }, onDown = { banks = Calc.moveIn(banks, i, i + 1) },
+                )
+                if (many) {
+                    Column(Modifier.padding(start = 24.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        b.items.forEachIndexed { j, (_, text) ->
+                            fun moveTo(to: Int) { banks = banks.map { if (it.key == b.key) it.copy(items = Calc.moveIn(it.items, j, to)) else it } }
+                            ReorderRow(text = text, extra = null, bold = false, canUp = j > 0, canDown = j < b.items.lastIndex,
+                                onUp = { moveTo(j - 1) }, onDown = { moveTo(j + 1) })
+                        }
+                    }
+                }
+            }
+            Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = onDismiss) { Text("Cancelar") }
+                TextButton(onClick = { onDone(Calc.flatOrder(banks.map { b -> b.items.map { it.first } })) }) { Text("Listo") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReorderRow(text: String, extra: String?, bold: Boolean, canUp: Boolean, canDown: Boolean, onUp: () -> Unit, onDown: () -> Unit) {
+    val p = LocalPalette.current
+    Surface(color = p.card, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth(),
+        border = if (p.card == p.bg) androidx.compose.foundation.BorderStroke(1.dp, p.muted.copy(alpha = 0.5f)) else null) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 14.dp, end = 4.dp)) {
+            Column(Modifier.weight(1f).padding(vertical = 10.dp)) {
+                Text(text, fontSize = 16.sp, fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (extra != null) Text(extra, color = p.muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            IconButton(onClick = onUp, enabled = canUp) { Icon(ChevronUp, "Subir", tint = if (canUp) p.accentText else p.muted.copy(alpha = 0.3f)) }
+            IconButton(onClick = onDown, enabled = canDown) { Icon(ChevronDown, "Bajar", tint = if (canDown) p.accentText else p.muted.copy(alpha = 0.3f)) }
+        }
+    }
+}
+
 /** Cuántos diálogos u hojas hay abiertos: con alguno, el fondo de la app se desenfoca. */
 object Modal {
     var count by mutableStateOf(0)

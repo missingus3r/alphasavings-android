@@ -265,9 +265,7 @@ fun AhorrosScreen(app: App, p: Palette, onTheme: (String) -> Unit) {
                 Open.Emergency -> EmergencyDialog(emergencyPct, snap.config.floorPct, Calc.total(snap, Currency.UYU, rate.uyuPerUsd, today),
                     onDismiss = { open = null },
                     onSave = { pct, floor -> app.store.saveSettings(pct, floor); open = null })
-                Open.ReorderAccounts -> ReorderSheet("Ordenar cuentas",
-                    sortedAccounts(snap).map { it.id to (it.bank + "  ·  " + it.currency.symbol) },
-                    numbered = false, onDismiss = { open = null },
+                Open.ReorderAccounts -> BankReorderSheet(sortedAccounts(snap), onDismiss = { open = null },
                     onDone = { app.store.reorderAccounts(it); open = null })
                 Open.ReorderGoals -> ReorderSheet("Prioridad de las metas",
                     sortedGoals(snap).map { it.id to it.name },
