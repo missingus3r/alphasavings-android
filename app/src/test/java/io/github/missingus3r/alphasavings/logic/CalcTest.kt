@@ -341,4 +341,25 @@ class CalcTest {
             goal(1.0, Currency.UYU, "2027-01-01", "t").copy(id = "g3", deleted = true))
         assertEquals(listOf("g1" to "caja"), Calc.retargetGoals(goals, "t", "caja").map { it.id to it.accountId })
     }
+
+    @Test fun extendLateProposesAnEndAfterToday() {
+        val t = term(10.0, "2026-01-01", "2026-01-31")
+        val p = Calc.extendPlan(t, listOf(mov("1", "t", 1000.0, 1)), LocalDate.of(2026, 4, 15))
+        assertEquals(LocalDate.of(2026, 1, 31), p.start)
+        assertEquals(30L, p.days)
+        assertEquals(LocalDate.of(2026, 5, 1), p.end)
+        assertEquals(LocalDate.of(2026, 5, 31), Calc.extendPlan(t, emptyList(), LocalDate.of(2026, 5, 1)).end)
+    }
+
+    @Test fun extendWithoutStartCountsFromCreation() {
+        val t = term(10.0, "2026-01-01", "2026-07-01").copy(startDate = null, createdAt = jan2026)
+        assertEquals(181L, Calc.extendPlan(t, emptyList(), LocalDate.of(2026, 12, 8)).days)
+    }
+
+    @Test fun transferAndClosedMovementsAreNotEditable() {
+        val a = acc("a", Currency.UYU)
+        assertTrue(Calc.canEditMovement(mov("1", "a", 1.0, 1), a))
+        assertFalse(Calc.canEditMovement(mov("1", "a", 1.0, 1).copy(transferId = "x"), a))
+        assertFalse(Calc.canEditMovement(mov("1", "a", 1.0, 1), a.copy(closedAt = 5)))
+    }
 }

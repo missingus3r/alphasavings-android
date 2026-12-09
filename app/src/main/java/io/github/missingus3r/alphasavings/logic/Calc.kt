@@ -146,11 +146,25 @@ object Calc {
     fun groupByBank(accounts: List<Account>): List<BankGroup> =
         accounts.groupBy { bankKey(it.bank) }.map { (key, list) -> BankGroup(key, list.first().bank.trim(), list) }
 
+    /**
+     * Si se resuelve tarde, el vencimiento propuesto salta de a plazos enteros hasta quedar después de hoy
+     * (si no, al extender volvería a estar vencido). Sin fecha de inicio, el plazo se cuenta desde que se
+     * creó la cuenta, igual que el interés.
+     */
     fun extendPlan(a: Account, ms: List<Movement>, today: LocalDate): ExtendPlan {
         val start = date(a.endDate) ?: today
-        val days = max(1L, ChronoUnit.DAYS.between(date(a.startDate) ?: start, start))
-        return ExtendPlan(yieldOf(a, ms, start).earned, start, start.plusDays(days), days)
+        val from = date(a.startDate) ?: java.time.Instant.ofEpochMilli(a.createdAt).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+        val days = max(1L, ChronoUnit.DAYS.between(from, start))
+        var end = start.plusDays(days)
+        if (!end.isAfter(today)) {
+            val behind = ChronoUnit.DAYS.between(end, today) + 1
+            end = end.plusDays(((behind + days - 1) / days) * days)
+        }
+        return ExtendPlan(yieldOf(a, ms, start).earned, start, end, days)
     }
+
+    /** Los movimientos de una transferencia (el otro lado quedaría descuadrado) o de una cuenta cerrada no se tocan. */
+    fun canEditMovement(m: Movement, a: Account): Boolean = m.transferId == null && !isClosed(a)
 
     fun closeTargets(snap: Snapshot, term: Account): CloseTargets {
         // Solo cajas: en un plazo fijo o una inversión la plata «rendiría» desde su fecha de inicio, de golpe.

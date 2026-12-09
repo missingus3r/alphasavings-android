@@ -10,6 +10,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -51,6 +53,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -136,7 +139,8 @@ fun AhorrosScreen(app: App, p: Palette, onTheme: (String) -> Unit) {
     LaunchedEffect(Unit) { Privacy.hidden = app.prefs.getBoolean("hideAmounts", false) }
 
     // Plazos fijos vencidos: se pregunta al abrir la app; «Después» los saltea hasta que se cierre.
-    var snoozed by remember { mutableStateOf(setOf<String>()) }
+    // rememberSaveable: «Después» sobrevive a girar la pantalla (la actividad se recrea).
+    var snoozed by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     fun askNextExpired() {
         // La copia más nueva (la tienda se actualiza al toque, antes que `snap`).
         Calc.expiredTerms(app.store.snap.value, LocalDate.now()).firstOrNull { it.id !in snoozed }?.let { open = Open.Expired(it.id) }
@@ -247,7 +251,7 @@ fun AhorrosScreen(app: App, p: Palette, onTheme: (String) -> Unit) {
                     val ctx = LocalContext.current
                     val stale = { Toast.makeText(ctx, "Este plazo fijo ya se resolvió (quizás desde la PC).", Toast.LENGTH_LONG).show() }
                     ExpiredDialog(acc, snap, today, onDismiss = { open = null },
-                        onLater = { snoozed = snoozed + acc.id; open = null; askNextExpired() },
+                        onLater = { snoozed = ArrayList(snoozed + acc.id); open = null; askNextExpired() },
                         onExtend = { r, end -> if (!app.store.extendTerm(acc.id, r, end, shownEnd)) stale(); open = null; askNextExpired() },
                         onClose = { target -> if (!app.store.closeTerm(acc.id, target, shownEnd)) stale(); open = null; askNextExpired() })
                 } ?: run { open = null }
@@ -379,7 +383,7 @@ private fun Content(
                         else {
                             if (singles.isNotEmpty()) { MiniRows(singles, snap, today, open); singles = mutableListOf() }
                             BankCard(g, snap, today, g.key in banksOpen, g.accounts.any { it.id in expired }) { onToggleBank(g.key) }
-                            if (g.key in banksOpen) MiniRows(g.accounts, snap, today, open)
+                            if (g.key in banksOpen) Nested { Column(verticalArrangement = Arrangement.spacedBy(10.dp)) { MiniRows(g.accounts, snap, today, open) } }
                         }
                     }
                     if (singles.isNotEmpty()) MiniRows(singles, snap, today, open)
@@ -394,7 +398,7 @@ private fun Content(
                     BankCard(g, snap, today, g.key in banksOpen, g.accounts.any { it.id in expired }) { onToggleBank(g.key) }
                 }
                 if (g.key in banksOpen) items(g.accounts, key = { "a" + it.id }) { a ->
-                    AccountCard(a, snap, today, onOpen = { open(Open.Detail(a.id)) }, onMove = { open(Open.Move(a, it)) }, onDecide = decide(a))
+                    Nested { AccountCard(a, snap, today, onOpen = { open(Open.Detail(a.id)) }, onMove = { open(Open.Move(a, it)) }, onDecide = decide(a)) }
                 }
             }
         }
@@ -422,6 +426,18 @@ private fun Content(
                 }
             }
         }
+    }
+}
+
+/** Las cuentas de un banco abierto: corridas a la derecha, con una raya del color de acento a la izquierda. */
+@Composable
+private fun Nested(content: @Composable () -> Unit) {
+    val p = LocalPalette.current
+    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+        Spacer(Modifier.width(6.dp))
+        Box(Modifier.width(3.dp).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(p.accent.copy(alpha = 0.5f)))
+        Spacer(Modifier.width(9.dp))
+        Box(Modifier.weight(1f)) { content() }
     }
 }
 

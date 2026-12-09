@@ -114,7 +114,7 @@ class Store(private val file: File) {
             val transfer = if (amount > 0.005) {
                 val tid = newId()
                 listOf(
-                    Movement(newId(), a.id, -amount, Movement.Kind.OUT, t, "Cierre del plazo fijo", t, transferId = tid),
+                    Movement(newId(), a.id, -amount, Movement.Kind.OUT, t, "Cierre del plazo fijo ${a.bank.trim()}", t, transferId = tid),
                     Movement(newId(), to, amount, Movement.Kind.IN, t, "Desde el plazo fijo ${a.bank.trim()}", t, transferId = tid),
                 )
             } else emptyList()
@@ -145,7 +145,15 @@ class Store(private val file: File) {
     }
 
     /** Corrige un movimiento ya cargado (monto o nota) sin agregar otro. */
+    /** Se puede tocar: no es parte de una transferencia ni de una cuenta cerrada. */
+    private fun editable(s: Snapshot, id: String): Boolean {
+        val m = s.movements.find { it.id == id } ?: return false
+        val a = s.accounts.find { it.id == m.accountId } ?: return true
+        return Calc.canEditMovement(m, a)
+    }
+
     fun editMovement(id: String, amount: Double, note: String) = edit { s ->
+        if (!editable(s, id)) return@edit s
         s.copy(movements = s.movements.map { if (it.id == id) it.copy(amount = amount, note = note.trim(), updatedAt = now()) else it })
     }
 
@@ -168,6 +176,7 @@ class Store(private val file: File) {
     }
 
     fun deleteMovement(id: String) = edit { s ->
+        if (!editable(s, id)) return@edit s
         s.copy(movements = s.movements.map { if (it.id == id) it.copy(deleted = true, updatedAt = now()) else it })
     }
 

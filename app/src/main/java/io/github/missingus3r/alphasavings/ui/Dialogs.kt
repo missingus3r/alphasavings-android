@@ -1,6 +1,7 @@
 package io.github.missingus3r.alphasavings.ui
 
 import androidx.compose.foundation.border
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.graphicsLayer
@@ -450,7 +451,9 @@ fun DetailSheet(
                 val m = ch.movement
                 val fix = m.kind == Movement.Kind.SET
                 val tone = if (fix) p.muted else if (m.amount >= 0) p.up else p.down
-                FlatCard(onClick = if (closed) null else ({ onEditMovement(m) })) {
+                // Transferencias y cuentas cerradas: solo lectura (el otro lado quedaría descuadrado).
+                val ro = !Calc.canEditMovement(m, account)
+                FlatCard(onClick = if (ro) null else ({ onEditMovement(m) })) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(8.dp).clip(CircleShape).background(tone))
                         Spacer(Modifier.width(10.dp))
@@ -467,7 +470,7 @@ fun DetailSheet(
                                     color = p.accentText, fontSize = 12.sp)
                             }
                         }
-                        if (!closed) IconButton(onClick = { confirmMove = m }) { Icon(Icons.Default.Close, "Borrar", tint = p.muted) }
+                        if (!ro) IconButton(onClick = { confirmMove = m }) { Icon(Icons.Default.Close, "Borrar", tint = p.muted) }
                     }
                 }
             }
@@ -523,7 +526,11 @@ fun ExpiredDialog(
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("Capital" to secretMoney(capital, c), "Interés" to secretSigned(plan.interest, c), "Total" to secretMoney(capital + plan.interest, c)).forEach { (k, v) ->
-                        Column(Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(p.muted.copy(alpha = 0.12f)).padding(8.dp)) {
+                        // El interés en ámbar, como la etiqueta de la lista: es lo que rindió, no un ingreso.
+                        val amber = k == "Interés"
+                        val tone = if (amber) Color(0xFFE0A526) else p.muted
+                        Column(Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(tone.copy(alpha = if (amber) 0.18f else 0.12f))
+                            .then(if (amber) Modifier.border(1.dp, tone.copy(alpha = 0.7f), RoundedCornerShape(10.dp)) else Modifier).padding(8.dp)) {
                             Text(k, color = p.muted, fontSize = 12.sp)
                             Text(v, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
