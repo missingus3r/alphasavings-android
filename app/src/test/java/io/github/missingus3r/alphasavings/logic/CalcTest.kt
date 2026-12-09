@@ -130,10 +130,17 @@ class CalcTest {
         assertEquals(110_000.0, y.value, 0.01)
     }
 
-    @Test fun investmentCompounds() {
-        val a = term(10.0, "2025-01-01", null, Account.Kind.INVEST)
+    @Test fun investmentCompoundsDailyWhenUnsetOrMarked() {
+        for (a in listOf(term(10.0, "2025-01-01", null, Account.Kind.INVEST), term(10.0, "2025-01-01", null, Account.Kind.INVEST).copy(compound = true))) {
+            val y = Calc.yieldOf(a, listOf(mov("1", "t", 1_000.0, 1)), LocalDate.of(2027, 1, 1))   // 730 días
+            assertEquals(1_000.0 * (Math.pow(1 + 0.1 / 365, 730.0) - 1), y.earned, 0.01)
+        }
+    }
+
+    @Test fun investmentSimpleInterest() {
+        val a = term(10.0, "2025-01-01", null, Account.Kind.INVEST).copy(compound = false)
         val y = Calc.yieldOf(a, listOf(mov("1", "t", 1_000.0, 1)), LocalDate.of(2027, 1, 1))   // 730 días
-        assertEquals(1_000.0 * (Math.pow(1.1, 730 / 365.0) - 1), y.earned, 0.01)
+        assertEquals(200.0, y.earned, 0.01)
     }
 
     @Test fun savingsDoesNotYieldAndGoalsCountInterest() {
@@ -205,5 +212,21 @@ class CalcTest {
         assertEquals(100.0, a.fund, 1e-6)
         assertEquals(900.0, a.goals["g"]!!, 1e-6)
         assertEquals(Calc.Split(900.0, 100.0), a.splits["1"])
+    }
+
+    @Test fun withTodayEverythingIsSplitBetweenFundAndGoals() {
+        val jan = java.time.LocalDate.parse("2026-01-01").atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val g = Goal("g", "Auto", 12000.0, Currency.UYU, "2027-01-01", null, 0, 0, order = 1, percent = 100.0)
+        // Una corrección hacia arriba (no es ingreso) hace de interés: antes quedaba sin repartir.
+        val snap = Snapshot(
+            accounts = listOf(Account("a", "B", "1", Currency.UYU, 0, 0)),
+            movements = listOf(Movement("1", "a", 1000.0, Movement.Kind.IN, jan, updatedAt = 1), Movement("2", "a", 500.0, Movement.Kind.SET, jan + 1, updatedAt = 2)),
+            goals = listOf(g),
+        )
+        val today = LocalDate.of(2026, 12, 8)
+        val a = Calc.allocate(snap, 40.0, 20.0, 50.0, today)
+        assertEquals(Calc.total(snap, Currency.UYU, 40.0, today), a.fund + a.goals["g"]!!, 1e-6)
+        assertEquals(300.0, a.fund, 1e-6)   // el fondo llega a su 20 % del total (1.500)
+        assertEquals(1200.0, Calc.goal(g, snap, 40.0, today, 20.0).saved, 1e-6)
     }
 }

@@ -17,7 +17,7 @@ usa [AlphaSavings de escritorio](https://github.com/missingus3r/alphasavings). P
 - **Ingresos y retiros** con el porcentaje de cambio contra el saldo anterior.
 - **Plazo fijo**: tasa anual del banco, fecha de constitución y vencimiento. Muestra el interés ganado hasta hoy,
   lo que vas a tener al vencer y cuántos días faltan (interés simple).
-- **Inversión**: monto y rendimiento anual, con la ganancia estimada a hoy (interés compuesto).
+- **Inversión**: monto y rendimiento anual, con la ganancia estimada a hoy (interés simple, o compuesto si la marcás así: se capitaliza cada día).
 - **Metas** en pesos o dólares para una fecha, con la conversión a la otra moneda, cuánto te falta y cuánto ahorrar
   por mes y por semana. Se recalcula sola a medida que pasa el tiempo.
 - **Mercados**: cripto (Binance), bolsa y metales (Yahoo Finance) en vivo, con el gramo de oro y plata en pesos.

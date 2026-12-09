@@ -40,6 +40,8 @@ data class Account(
     val endDate: String? = null,
     /** Lugar en la lista (se cambia arrastrando). null = por fecha de creación. */
     val order: Int? = null,
+    /** Inversión: true = interés compuesto (se capitaliza cada día); false = simple. null = compuesto (cuentas de antes). */
+    val compound: Boolean? = null,
 ) : Synced {
     enum class Kind(val label: String) { SAVINGS("Caja de ahorro"), TERM("Plazo fijo"), INVEST("Inversión") }
 }

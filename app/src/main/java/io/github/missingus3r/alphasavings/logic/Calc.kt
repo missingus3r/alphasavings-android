@@ -76,7 +76,7 @@ object Calc {
 
     /**
      * Plazo fijo: interés simple (tasa nominal anual) desde el inicio hasta hoy, sin pasar del
-     * vencimiento. Inversión: interés compuesto anual desde el inicio. Caja de ahorro: no rinde.
+     * vencimiento. Inversión: compuesta (capitaliza cada día) o simple, desde el inicio. Caja de ahorro: no rinde.
      */
     fun yieldOf(a: Account, ms: List<Movement>, today: LocalDate): Yield {
         val capital = balance(a.id, ms)
@@ -97,10 +97,14 @@ object Calc {
             }
             Account.Kind.INVEST -> {
                 val days = ChronoUnit.DAYS.between(start, today).coerceAtLeast(0)
-                Yield(capital, capital * (Math.pow(1 + r, days / 365.0) - 1), null, null)
+                val earned = if (isCompound(a)) capital * (Math.pow(1 + r / 365.0, days.toDouble()) - 1) else capital * r * days / 365.0
+                Yield(capital, earned, null, null)
             }
         }
     }
+
+    /** Inversión con interés compuesto: sin el dato (cuentas de antes) cuenta como compuesta. */
+    fun isCompound(a: Account): Boolean = a.compound != false
 
     /** Lo que vale la cuenta hoy: capital más lo que rindió. */
     fun value(a: Account, ms: List<Movement>, today: LocalDate): Double = yieldOf(a, ms, today).value
@@ -141,9 +145,13 @@ object Calc {
      *  3. lo que sobra repone el fondo hasta su objetivo (`pct` % del total);
      *  4. el resto adelanta las metas, según su % (o en partes iguales si ninguna tiene).
      * Un retiro general baja fondo y metas en proporción; uno «del fondo», solo el fondo.
+     * Con `today`, al final se cuadra con el total de las cuentas: lo que los movimientos no explican
+     * (intereses, rendimientos) y, si hay metas con %, lo suelto (correcciones hacia arriba) completa el
+     * fondo hasta su objetivo y el resto va a las metas según su %; si el total es menor, baja todo en
+     * proporción. Con metas con %, no queda nada sin repartir.
      * Todo en pesos al dólar de hoy.
      */
-    fun allocate(snap: Snapshot, rate: Double, pct: Double, floor: Double = floorPct): Allocation {
+    fun allocate(snap: Snapshot, rate: Double, pct: Double, floor: Double = floorPct, today: LocalDate? = null): Allocation {
         val cur = snap.accounts.filter { !it.deleted }.associate { it.id to it.currency }
         val goals = pooled(snap)
         val pctF = pct.coerceIn(0.0, 100.0) / 100
@@ -217,13 +225,30 @@ object Calc {
                     v > 0 -> { total += v; loose += v }                     // corrección hacia arriba: no es un ingreso
                 }
             }
+        if (today != null) {
+            val tu = Calc.total(snap, Currency.UYU, rate, today)   // `total` a secas es la variable local
+            val extra = tu - (fund + g.values.sum() + loose)
+            val diff = if (goals.isNotEmpty()) extra + loose else extra
+            if (diff > 0) {
+                // Sin metas con %, el fondo no pasa de su objetivo: lo demás queda libre (no hay a quién dárselo).
+                val toFund = minOf(diff, max(0.0, tu * pctF - fund))
+                fund += toFund
+                val rest = diff - toFund
+                if (rest > 0) goals.forEachIndexed { i, goal -> g[goal.id] = g[goal.id]!! + rest * weights[i] / wSum }
+            } else if (diff < 0) {
+                val pool = fund + g.values.sum()
+                val f = if (pool > 0) ((pool + diff) / pool).coerceIn(0.0, 1.0) else 0.0
+                fund *= f
+                g.keys.forEach { g[it] = g[it]!! * f }
+            }
+        }
         return Allocation(max(0.0, fund), g, splits)
     }
 
     /** Fondo de emergencia hoy (no más que el total), en `to`. */
     fun emergency(snap: Snapshot, to: Currency, rate: Double, today: LocalDate, pct: Double): Double {
         if (pct <= 0) return 0.0
-        val fundUyu = minOf(allocate(snap, rate, pct).fund, total(snap, Currency.UYU, rate, today))
+        val fundUyu = minOf(allocate(snap, rate, pct, today = today).fund, total(snap, Currency.UYU, rate, today))
         return convert(fundUyu, Currency.UYU, to, rate)
     }
 
@@ -245,7 +270,7 @@ object Calc {
         // Con porcentaje: la parte de los ahorros disponibles que le toca. Sin porcentaje: como antes,
         // todo lo de su cuenta (o de todas).
         // Con %: lo que le tocó en el reparto. Sin %: todo lo de su cuenta (o de todas), como antes.
-        val saved = if (g.percent != null) convert(allocate(snap, rate, emergencyPct).goals[g.id] ?: 0.0, Currency.UYU, g.currency, rate)
+        val saved = if (g.percent != null) convert(allocate(snap, rate, emergencyPct, today = today).goals[g.id] ?: 0.0, Currency.UYU, g.currency, rate)
             else total(snap, g.currency, rate, today, g.accountId)
         val remaining = max(0.0, g.target - saved)
         val deadline = runCatching { LocalDate.parse(g.deadline) }.getOrDefault(today)

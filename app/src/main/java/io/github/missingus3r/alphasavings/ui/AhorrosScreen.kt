@@ -6,6 +6,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -192,8 +193,8 @@ fun AhorrosScreen(app: App, p: Palette, onTheme: (String) -> Unit) {
             when (val o = open) {
                 null -> {}
                 is Open.EditAccount -> AccountDialog(o.account, onDismiss = { open = null },
-                    onSave = { bank, number, cur, kind, r, start, end ->
-                        app.store.saveAccount(o.account?.id, bank, number, cur, kind, r, start, end); open = null
+                    onSave = { bank, number, cur, kind, r, start, end, compound ->
+                        app.store.saveAccount(o.account?.id, bank, number, cur, kind, r, start, end, compound); open = null
                     })
                 is Open.Move -> MoveDialog(o.account, o.mode, Calc.balance(o.account.id, snap.movements), hasEmergency = emergencyPct > 0,
                     onDismiss = { open = null },
@@ -590,7 +591,8 @@ fun YieldLines(a: Account, y: io.github.missingus3r.alphasavings.logic.Yield) {
     if (a.kind == Account.Kind.SAVINGS) return
     val p = LocalPalette.current
     val c = a.currency
-    val rate = Calc.number(a.rate) + " % anual"
+    val rate = Calc.number(a.rate) + " % anual" +
+        (if (a.kind == Account.Kind.INVEST) (if (Calc.isCompound(a)) " · compuesto" else " · simple") else "")
     Text("${a.kind.label} · $rate · capital ${secretMoney(y.capital, c)}", color = p.muted, fontSize = 13.sp)
     if (a.kind == Account.Kind.TERM) {
         val end = a.endDate?.let { runCatching { LocalDate.parse(it).format(DATE) }.getOrNull() } ?: "sin fecha"
@@ -599,7 +601,14 @@ fun YieldLines(a: Account, y: io.github.missingus3r.alphasavings.logic.Yield) {
             color = p.up, fontSize = 13.sp)
         Text("Vence el $end ($left)", color = if ((y.daysToEnd ?: 1) <= 0) p.accentText else p.muted, fontSize = 13.sp)
     } else {
-        Text("Ganancia estimada ${secretSigned(y.earned, c)}", color = p.up, fontSize = 13.sp)
+        // Etiqueta ámbar, para no confundirla con los ingresos (verde): es lo que habría rendido, no plata que entró.
+        val amber = Color(0xFFE0A526)
+        val shape = RoundedCornerShape(50)
+        Row(Modifier.padding(top = 2.dp).clip(shape).background(amber.copy(alpha = 0.18f)).border(1.dp, amber.copy(alpha = 0.7f), shape)
+            .padding(horizontal = 9.dp, vertical = 2.dp)) {
+            Text("Ganancia estimada ", color = p.text, fontSize = 12.sp)
+            Text(secretSigned(y.earned, c), color = p.text, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        }
     }
 }
 

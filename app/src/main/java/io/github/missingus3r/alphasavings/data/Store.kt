@@ -44,11 +44,14 @@ class Store(private val file: File) {
     fun saveAccount(
         id: String?, bank: String, number: String, currency: Currency,
         kind: Account.Kind = Account.Kind.SAVINGS, rate: Double = 0.0, startDate: String? = null, endDate: String? = null,
+        compound: Boolean? = null,
     ) = edit { s ->
         val old = s.accounts.find { it.id == id }
+        // `compound` solo cuenta en inversiones; en los otros tipos se deja lo que hubiera.
+        val comp = if (kind == Account.Kind.INVEST) compound else old?.compound
         val a = old?.copy(bank = bank, number = number, currency = currency, kind = kind, rate = rate,
-            startDate = startDate, endDate = endDate, updatedAt = now())
-            ?: Account(newId(), bank, number, currency, now(), now(), kind = kind, rate = rate, startDate = startDate, endDate = endDate)
+            startDate = startDate, endDate = endDate, compound = comp, updatedAt = now())
+            ?: Account(newId(), bank, number, currency, now(), now(), kind = kind, rate = rate, startDate = startDate, endDate = endDate, compound = comp)
         s.copy(accounts = s.accounts.upsert(a))
     }
 

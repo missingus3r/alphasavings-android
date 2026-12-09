@@ -33,6 +33,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -107,7 +109,7 @@ private fun CurrencyPicker(value: Currency, onChange: (Currency) -> Unit) {
 @Composable
 fun AccountDialog(
     account: Account?, onDismiss: () -> Unit,
-    onSave: (bank: String, number: String, currency: Currency, kind: Account.Kind, rate: Double, start: String?, end: String?) -> Unit,
+    onSave: (bank: String, number: String, currency: Currency, kind: Account.Kind, rate: Double, start: String?, end: String?, compound: Boolean?) -> Unit,
 ) {
     val p = LocalPalette.current
     var bank by remember { mutableStateOf(account?.bank ?: "") }
@@ -117,6 +119,8 @@ fun AccountDialog(
     var rateText by remember { mutableStateOf(account?.rate?.takeIf { it > 0 }?.let { Calc.number(it) } ?: "") }
     var start by remember { mutableStateOf(account?.startDate ?: LocalDate.now().toString()) }
     var end by remember { mutableStateOf(account?.endDate ?: LocalDate.now().plusDays(30).toString()) }
+    // Las inversiones nuevas arrancan con interés simple; las de antes (sin el dato) eran compuestas.
+    var compound by remember { mutableStateOf(account?.takeIf { it.kind == Account.Kind.INVEST }?.let { Calc.isCompound(it) } ?: false) }
     val rate = Calc.parseAmount(rateText)?.takeIf { it >= 0 }
     val yields = kind != Account.Kind.SAVINGS
     val valid = bank.isNotBlank() && (!yields || rate != null) && (kind != Account.Kind.TERM || end > start)
@@ -162,6 +166,15 @@ fun AccountDialog(
                         Text(if (days > 0) "Plazo: $days días" else "El vencimiento tiene que ser después del inicio",
                             color = if (days > 0) p.muted else p.down, fontSize = 13.sp)
                     }
+                    if (kind == Account.Kind.INVEST) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { compound = !compound }) {
+                            Checkbox(compound, { compound = it }, colors = CheckboxDefaults.colors(checkedColor = p.accent, checkmarkColor = p.onAccent))
+                            Column {
+                                Text("Interés compuesto", color = p.text, fontSize = 14.sp)
+                                Text("La ganancia se suma al capital cada día y también rinde. Sin marcar: interés simple.", color = p.muted, fontSize = 12.sp)
+                            }
+                        }
+                    }
                     Text("El monto lo cargás después con Ingresar.", color = p.muted, fontSize = 13.sp)
                 }
             }
@@ -169,7 +182,8 @@ fun AccountDialog(
         confirmButton = {
             TextButton(enabled = valid, onClick = {
                 onSave(bank.trim(), number.trim(), currency, kind, if (yields) rate ?: 0.0 else 0.0,
-                    if (yields) start else null, if (kind == Account.Kind.TERM) end else null)
+                    if (yields) start else null, if (kind == Account.Kind.TERM) end else null,
+                    if (kind == Account.Kind.INVEST) compound else null)
             }) { Text("Guardar") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
