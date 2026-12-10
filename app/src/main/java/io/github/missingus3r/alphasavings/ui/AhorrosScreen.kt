@@ -377,33 +377,22 @@ private fun Content(
         if (accounts.isEmpty()) item(span = full) { Hint("Agregá tu primera caja de ahorro: banco o billetera, número y moneda.") }
         else item(span = full, key = "legend") { KindLegend(accounts) }
         if (compact) {
-            // Compacto: dos por fila, solo banco y saldo; se toca para ver el detalle. Los bancos con
-            // varias cuentas van en su tarjeta, que se abre.
+            // Compacto: dos por fila, solo banco y saldo; se toca para ver el detalle. Cada banco va en
+            // su tarjeta, que se abre, aunque tenga una sola cuenta (pedido de Bruno, 10/12).
             item(span = full) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    var singles = mutableListOf<Account>()
                     groups.forEach { g ->
-                        if (g.accounts.size == 1) singles.add(g.accounts[0])
-                        else {
-                            if (singles.isNotEmpty()) { MiniRows(singles, snap, today, open); singles = mutableListOf() }
-                            BankCard(g, snap, today, g.key in banksOpen, g.accounts.any { it.id in expired }) { onToggleBank(g.key) }
-                            if (g.key in banksOpen) Nested { Column(verticalArrangement = Arrangement.spacedBy(10.dp)) { MiniRows(g.accounts, snap, today, open) } }
-                        }
+                        BankCard(g, snap, today, g.key in banksOpen, g.accounts.any { it.id in expired }) { onToggleBank(g.key) }
+                        if (g.key in banksOpen) Nested { Column(verticalArrangement = Arrangement.spacedBy(10.dp)) { MiniRows(g.accounts, snap, today, open) } }
                     }
-                    if (singles.isNotEmpty()) MiniRows(singles, snap, today, open)
                 }
             }
         } else groups.forEach { g ->
-            if (g.accounts.size == 1) {
-                val a = g.accounts[0]
-                item(key = "a" + a.id) { AccountCard(a, snap, today, onOpen = { open(Open.Detail(a.id)) }, onMove = { open(Open.Move(a, it)) }, onDecide = decide(a)) }
-            } else {
-                item(span = full, key = "b" + g.key) {
-                    BankCard(g, snap, today, g.key in banksOpen, g.accounts.any { it.id in expired }) { onToggleBank(g.key) }
-                }
-                if (g.key in banksOpen) items(g.accounts, key = { "a" + it.id }) { a ->
-                    Nested { AccountCard(a, snap, today, onOpen = { open(Open.Detail(a.id)) }, onMove = { open(Open.Move(a, it)) }, onDecide = decide(a)) }
-                }
+            item(span = full, key = "b" + g.key) {
+                BankCard(g, snap, today, g.key in banksOpen, g.accounts.any { it.id in expired }) { onToggleBank(g.key) }
+            }
+            if (g.key in banksOpen) items(g.accounts, key = { "a" + it.id }) { a ->
+                Nested { AccountCard(a, snap, today, onOpen = { open(Open.Detail(a.id)) }, onMove = { open(Open.Move(a, it)) }, onDecide = decide(a)) }
             }
         }
 
@@ -459,7 +448,7 @@ private fun MiniRows(list: List<Account>, snap: Snapshot, today: LocalDate, open
 private fun closedDate(a: Account): String =
     a.closedAt?.let { java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneId.systemDefault()).toLocalDate().format(DATE) } ?: ""
 
-/** Encabezado de un banco con varias cuentas: nombre, cuántas, saldo por moneda y aviso si algo venció. Se toca para abrir. */
+/** Encabezado de un banco (con una o varias cuentas): nombre, cuántas, saldo por moneda y aviso si algo venció. Se toca para abrir. */
 @Composable
 private fun BankCard(g: io.github.missingus3r.alphasavings.logic.BankGroup, snap: Snapshot, today: LocalDate, isOpen: Boolean, hasExpired: Boolean, onToggle: () -> Unit) {
     val p = LocalPalette.current
@@ -472,7 +461,7 @@ private fun BankCard(g: io.github.missingus3r.alphasavings.logic.BankGroup, snap
                 Spacer(Modifier.width(6.dp))
                 Text(g.bank.ifBlank { "Sin banco" }, fontWeight = FontWeight.Bold, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                 Spacer(Modifier.width(8.dp))
-                Text("${g.accounts.size} cuentas", color = p.muted, fontSize = 13.sp)
+                Text(if (g.accounts.size == 1) "1 cuenta" else "${g.accounts.size} cuentas", color = p.muted, fontSize = 13.sp)
                 if (hasExpired) {
                     Spacer(Modifier.width(8.dp))
                     Text("Vencido", fontSize = 12.sp, color = p.text, modifier = Modifier.clip(RoundedCornerShape(50))
