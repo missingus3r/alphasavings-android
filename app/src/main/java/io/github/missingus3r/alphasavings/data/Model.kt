@@ -47,9 +47,15 @@ data class Account(
     val compound: Boolean? = null,
     /** Cuenta cerrada (ms): no se borra, queda en «Cerradas» con su historial y saldo 0. */
     val closedAt: Long? = null,
+    /** Acciones: cada una con lo invertido y lo que vale hoy (los dos a mano). Vacío en los otros tipos. */
+    val holdings: List<Holding> = emptyList(),
 ) : Synced {
-    enum class Kind(val label: String) { SAVINGS("Caja de ahorro"), TERM("Plazo fijo"), INVEST("Inversión") }
+    enum class Kind(val label: String) { SAVINGS("Caja de ahorro"), TERM("Plazo fijo"), INVEST("Inversión"), STOCKS("Acciones") }
 }
+
+/** Una acción de una cuenta de tipo Acciones: `invested` es lo que se pagó y `value` lo que vale hoy, en la moneda de la cuenta. */
+@Serializable
+data class Holding(val name: String, val invested: Double, val value: Double)
 
 /**
  * `amount` con signo: positivo ingresa, negativo saca. Un ajuste de saldo (`SET`) es la diferencia:

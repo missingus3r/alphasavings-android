@@ -48,14 +48,16 @@ class Store(private val file: File) {
     fun saveAccount(
         id: String?, bank: String, number: String, currency: Currency,
         kind: Account.Kind = Account.Kind.SAVINGS, rate: Double = 0.0, startDate: String? = null, endDate: String? = null,
-        compound: Boolean? = null,
+        compound: Boolean? = null, holdings: List<Holding>? = null,
     ) = edit { s ->
         val old = s.accounts.find { it.id == id }
+        // Las acciones solo se guardan en cuentas de tipo Acciones; null = dejar las que había.
+        val hold = if (kind == Account.Kind.STOCKS) (holdings ?: old?.holdings ?: emptyList()) else emptyList()
         // `compound` solo cuenta en inversiones; en los otros tipos se deja lo que hubiera.
         val comp = if (kind == Account.Kind.INVEST) compound else old?.compound
         val a = old?.copy(bank = bank, number = number, currency = currency, kind = kind, rate = rate,
-            startDate = startDate, endDate = endDate, compound = comp, updatedAt = now())
-            ?: Account(newId(), bank, number, currency, now(), now(), kind = kind, rate = rate, startDate = startDate, endDate = endDate, compound = comp)
+            startDate = startDate, endDate = endDate, compound = comp, holdings = hold, updatedAt = now())
+            ?: Account(newId(), bank, number, currency, now(), now(), kind = kind, rate = rate, startDate = startDate, endDate = endDate, compound = comp, holdings = hold)
         s.copy(accounts = s.accounts.upsert(a))
     }
 

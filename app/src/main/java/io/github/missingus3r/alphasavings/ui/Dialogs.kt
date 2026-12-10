@@ -69,6 +69,7 @@ import androidx.compose.ui.unit.sp
 import io.github.missingus3r.alphasavings.data.Account
 import io.github.missingus3r.alphasavings.data.Currency
 import io.github.missingus3r.alphasavings.data.Goal
+import io.github.missingus3r.alphasavings.data.Holding
 import io.github.missingus3r.alphasavings.data.Movement
 import io.github.missingus3r.alphasavings.data.Snapshot
 import io.github.missingus3r.alphasavings.logic.Calc
@@ -82,6 +83,12 @@ private val BANKS = listOf(
     "BROU", "Itaú", "Santander", "Scotiabank", "BBVA", "HSBC", "Heritage", "Bandes", "BHU",
     "Prex", "Mercado Pago", "Midinero", "OCA Blue", "Ripio",
 )
+
+/** Acciones para elegir con un toque; cualquier otra se escribe a mano. */
+private val STOCKS = listOf("Farmashop", "Apple", "Nvidia", "Microsoft", "Tesla", "Amazon", "Google", "Meta")
+
+/** Una acción mientras se edita: los montos como texto, tal cual se escriben. */
+private data class HoldingDraft(val name: String, val invested: String, val value: String)
 
 /** Opción elegida con el color de acento (el gris por defecto no se distinguía). */
 @Composable
@@ -111,7 +118,7 @@ private fun CurrencyPicker(value: Currency, onChange: (Currency) -> Unit) {
 @Composable
 fun AccountDialog(
     account: Account?, onDismiss: () -> Unit,
-    onSave: (bank: String, number: String, currency: Currency, kind: Account.Kind, rate: Double, start: String?, end: String?, compound: Boolean?) -> Unit,
+    onSave: (bank: String, number: String, currency: Currency, kind: Account.Kind, rate: Double, start: String?, end: String?, compound: Boolean?, holdings: List<Holding>?) -> Unit,
 ) {
     val p = LocalPalette.current
     var bank by remember { mutableStateOf(account?.bank ?: "") }
@@ -124,8 +131,17 @@ fun AccountDialog(
     // Las inversiones nuevas arrancan con interés simple; las de antes (sin el dato) eran compuestas.
     var compound by remember { mutableStateOf(account?.takeIf { it.kind == Account.Kind.INVEST }?.let { Calc.isCompound(it) } ?: false) }
     val rate = Calc.parseAmount(rateText)?.takeIf { it >= 0 }
-    val yields = kind != Account.Kind.SAVINGS
-    val valid = bank.isNotBlank() && (!yields || rate != null) && (kind != Account.Kind.TERM || end > start)
+    var holdings by remember { mutableStateOf(account?.holdings.orEmpty().map { HoldingDraft(it.name, Calc.number(it.invested), Calc.number(it.value)) }) }
+    var otherStock by remember { mutableStateOf("") }
+    val stocks = kind == Account.Kind.STOCKS
+    val parsed = holdings.map { h -> Calc.parseAmount(h.invested)?.takeIf { it >= 0 }?.let { i -> Calc.parseAmount(h.value)?.takeIf { it >= 0 }?.let { v -> Holding(h.name, i, v) } } }
+    val yields = kind == Account.Kind.TERM || kind == Account.Kind.INVEST
+    val valid = bank.isNotBlank() && (!yields || rate != null) && (kind != Account.Kind.TERM || end > start) &&
+        (!stocks || (holdings.isNotEmpty() && parsed.all { it != null }))
+    fun toggleStock(name: String) {
+        holdings = if (holdings.any { it.name.equals(name, ignoreCase = true) }) holdings.filterNot { it.name.equals(name, ignoreCase = true) }
+        else holdings + HoldingDraft(name, "", "")
+    }
 
     TrackModal()
 
@@ -150,13 +166,51 @@ fun AccountDialog(
                     Account.Kind.entries.forEachIndexed { i, k ->
                         SegmentedButton(selected = kind == k, onClick = { kind = k }, icon = {}, colors = segColors(),
                             shape = SegmentedButtonDefaults.itemShape(i, Account.Kind.entries.size)) {
-                            Text(k.label, fontSize = 12.sp, maxLines = 1)
+                            // Hasta dos renglones: "Caja de ahorro" no entra en un tercio del ancho (Bruno, 10/12).
+                            Text(k.label, fontSize = 12.sp, maxLines = 2, lineHeight = 14.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                         }
                     }
                 }
                 OutlinedTextField(number, { number = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                    label = { Text(if (kind == Account.Kind.SAVINGS) "Número de caja de ahorro" else "Número o referencia (opcional)") })
+                    label = { Text(when (kind) {
+                        Account.Kind.SAVINGS -> "Número de caja de ahorro"
+                        Account.Kind.STOCKS -> "Cuenta de bolsa o corredor (opcional)"
+                        else -> "Número o referencia (opcional)"
+                    }) })
                 CurrencyPicker(currency) { currency = it }
+                if (stocks) {
+                    Text("Acciones (tocá para elegir una o varias)", color = p.muted, fontSize = 13.sp)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        (STOCKS + holdings.map { it.name }.filter { n -> STOCKS.none { it.equals(n, ignoreCase = true) } }).forEach { s ->
+                            val sel = holdings.any { it.name.equals(s, ignoreCase = true) }
+                            Text(s, fontSize = 13.sp, color = if (sel) p.onAccent else p.text,
+                                modifier = Modifier.clip(RoundedCornerShape(8.dp))
+                                    .background(if (sel) p.accent else p.muted.copy(alpha = 0.15f))
+                                    .clickable { toggleStock(s) }.padding(horizontal = 10.dp, vertical = 6.dp))
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(otherStock, { otherStock = it }, singleLine = true, modifier = Modifier.weight(1f),
+                            label = { Text("Otra acción") })
+                        TextButton(enabled = otherStock.isNotBlank() && holdings.none { it.name.equals(otherStock.trim(), ignoreCase = true) },
+                            onClick = { holdings = holdings + HoldingDraft(otherStock.trim(), "", ""); otherStock = "" }) { Text("Agregar") }
+                    }
+                    holdings.forEachIndexed { i, h ->
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(h.name, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = p.text)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedTextField(h.invested, { v -> holdings = holdings.toMutableList().also { it[i] = h.copy(invested = v) } },
+                                    singleLine = true, modifier = Modifier.weight(1f), label = { Text("Invertido") },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+                                OutlinedTextField(h.value, { v -> holdings = holdings.toMutableList().also { it[i] = h.copy(value = v) } },
+                                    singleLine = true, modifier = Modifier.weight(1f), label = { Text("Valor hoy") },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+                            }
+                        }
+                    }
+                    if (holdings.isEmpty()) Text("Elegí al menos una acción.", color = p.muted, fontSize = 13.sp)
+                    else Text("Montos en ${currency.label.lowercase()}. Cuando cambie el precio, editá la cuenta y actualizá «Valor hoy».", color = p.muted, fontSize = 13.sp)
+                }
                 if (yields) {
                     OutlinedTextField(rateText, { rateText = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -185,7 +239,8 @@ fun AccountDialog(
             TextButton(enabled = valid, onClick = {
                 onSave(bank.trim(), number.trim(), currency, kind, if (yields) rate ?: 0.0 else 0.0,
                     if (yields) start else null, if (kind == Account.Kind.TERM) end else null,
-                    if (kind == Account.Kind.INVEST) compound else null)
+                    if (kind == Account.Kind.INVEST) compound else null,
+                    if (stocks) parsed.filterNotNull() else null)
             }) { Text("Guardar") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },

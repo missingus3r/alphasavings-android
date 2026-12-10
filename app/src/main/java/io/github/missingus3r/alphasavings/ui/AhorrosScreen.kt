@@ -225,8 +225,8 @@ fun AhorrosScreen(app: App, p: Palette, onTheme: (String) -> Unit) {
             when (val o = open) {
                 null -> {}
                 is Open.EditAccount -> AccountDialog(o.account, onDismiss = { open = null },
-                    onSave = { bank, number, cur, kind, r, start, end, compound ->
-                        app.store.saveAccount(o.account?.id, bank, number, cur, kind, r, start, end, compound); open = null
+                    onSave = { bank, number, cur, kind, r, start, end, compound, holdings ->
+                        app.store.saveAccount(o.account?.id, bank, number, cur, kind, r, start, end, compound, holdings); open = null
                     })
                 is Open.Move -> MoveDialog(o.account, o.mode, Calc.balance(o.account.id, snap.movements), hasEmergency = emergencyPct > 0,
                     onDismiss = { open = null },
@@ -392,7 +392,7 @@ private fun Content(
                 BankCard(g, snap, today, g.key in banksOpen, g.accounts.any { it.id in expired }) { onToggleBank(g.key) }
             }
             if (g.key in banksOpen) items(g.accounts, key = { "a" + it.id }) { a ->
-                Nested { AccountCard(a, snap, today, onOpen = { open(Open.Detail(a.id)) }, onMove = { open(Open.Move(a, it)) }, onDecide = decide(a)) }
+                Nested { AccountCard(a, snap, today, onOpen = { open(Open.Detail(a.id)) }, onMove = { open(Open.Move(a, it)) }, onDecide = decide(a), onEdit = { open(Open.EditAccount(a)) }) }
             }
         }
 
@@ -490,11 +490,12 @@ fun FlatCard(modifier: Modifier = Modifier, onClick: (() -> Unit)? = null, kind:
     }
 }
 
-/** Azul = caja de ahorro, violeta = plazo fijo, rosa = inversión (verde, rojo y ámbar ya son ingreso, retiro y ganancia). */
+/** Azul = caja de ahorro, violeta = plazo fijo, rosa = inversión, turquesa = acciones (verde, rojo y ámbar ya son ingreso, retiro y ganancia). */
 fun kindColor(k: Account.Kind): Color = when (k) {
     Account.Kind.SAVINGS -> Color(0xFF3B82F6)
     Account.Kind.TERM -> Color(0xFFA855F7)
     Account.Kind.INVEST -> Color(0xFFEC4899)
+    Account.Kind.STOCKS -> Color(0xFF14B8A6)
 }
 
 /** Qué color es cada tipo de cuenta (solo los tipos que hay, si son más de uno). */
@@ -696,7 +697,7 @@ private fun MiniAccountCard(a: Account, snap: Snapshot, today: LocalDate, modifi
 }
 
 @Composable
-private fun AccountCard(a: Account, snap: Snapshot, today: LocalDate, onOpen: () -> Unit, onMove: (MoveMode) -> Unit, onDecide: (() -> Unit)? = null) {
+private fun AccountCard(a: Account, snap: Snapshot, today: LocalDate, onOpen: () -> Unit, onMove: (MoveMode) -> Unit, onDecide: (() -> Unit)? = null, onEdit: () -> Unit = {}) {
     val p = LocalPalette.current
     val ctx = LocalContext.current
     val y = Calc.yieldOf(a, snap.movements, today)
@@ -708,7 +709,7 @@ private fun AccountCard(a: Account, snap: Snapshot, today: LocalDate, onOpen: ()
                 Text(a.bank, fontWeight = FontWeight.Bold, fontSize = 17.sp, modifier = Modifier.weight(1f),
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (a.kind != Account.Kind.SAVINGS) {
-                    Text(if (a.kind == Account.Kind.TERM) "PF" else "INV", fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                    Text(when (a.kind) { Account.Kind.TERM -> "PF"; Account.Kind.STOCKS -> "ACC"; else -> "INV" }, fontSize = 12.sp, fontWeight = FontWeight.Bold,
                         color = p.onAccent, modifier = Modifier.padding(end = 6.dp).clip(RoundedCornerShape(6.dp))
                             .background(p.accent).padding(horizontal = 8.dp, vertical = 2.dp))
                 }
@@ -725,7 +726,14 @@ private fun AccountCard(a: Account, snap: Snapshot, today: LocalDate, onOpen: ()
             Spacer(Modifier.height(6.dp))
             Text(secretMoney(y.value, a.currency), fontSize = 26.sp, fontWeight = FontWeight.Bold)
             YieldLines(a, y, onDecide)
-            if (last != null) {
+            if (a.kind == Account.Kind.STOCKS) {
+                a.holdings.forEach { h ->
+                    val gain = h.value - h.invested
+                    Text(h.name + " · " + secretMoney(h.value, a.currency) + " (" + secretSigned(gain, a.currency) +
+                        (if (h.invested > 0) ", " + Calc.percent(gain / h.invested * 100) else "") + ")",
+                        color = if (gain >= 0) p.up else p.down, fontSize = 13.sp)
+                }
+            } else if (last != null) {
                 val m = last.movement
                 val color = if (m.amount >= 0) p.up else p.down
                 val pct = last.percent?.let { "  (" + Calc.percent(it) + ")" } ?: ""
@@ -735,7 +743,10 @@ private fun AccountCard(a: Account, snap: Snapshot, today: LocalDate, onOpen: ()
                 Text("Sin movimientos", color = p.muted, fontSize = 13.sp)
             }
             Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (a.kind == Account.Kind.STOCKS) {
+                // Las acciones no tienen movimientos: el valor se actualiza editando la cuenta.
+                if (!Calc.isClosed(a)) PillButton("Actualizar valores", p.accent, Modifier.fillMaxWidth()) { onEdit() }
+            } else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 PillButton("+ Ingresar", p.up, Modifier.weight(1f)) { onMove(MoveMode.IN) }
                 PillButton("− Sacar", p.down, Modifier.weight(1f)) { onMove(MoveMode.OUT) }
             }
@@ -753,6 +764,11 @@ fun YieldLines(a: Account, y: io.github.missingus3r.alphasavings.logic.Yield, on
     }
     if (a.kind == Account.Kind.SAVINGS) return
     val c = a.currency
+    if (a.kind == Account.Kind.STOCKS) {
+        Text("Acciones · invertido ${secretMoney(y.capital, c)}", color = p.muted, fontSize = 13.sp)
+        AmberTag("Ganancia ", secretSigned(y.earned, c), if (y.capital > 0) " · " else "", if (y.capital > 0) Calc.percent(y.earned / y.capital * 100) else "")
+        return
+    }
     val rate = Calc.number(a.rate) + " % anual" +
         (if (a.kind == Account.Kind.INVEST) (if (Calc.isCompound(a)) " · compuesto" else " · simple") else "")
     Text("${a.kind.label} · $rate · capital ${secretMoney(y.capital, c)}", color = p.muted, fontSize = 13.sp)

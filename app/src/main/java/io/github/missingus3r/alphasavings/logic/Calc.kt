@@ -86,6 +86,7 @@ object Calc {
     /**
      * Plazo fijo: interés simple (tasa nominal anual) desde el inicio hasta hoy, sin pasar del
      * vencimiento. Inversión: compuesta (capitaliza cada día) o simple, desde el inicio. Caja de ahorro: no rinde.
+     * Acciones: lo invertido y lo que valen hoy, cargados a mano en cada acción.
      */
     fun yieldOf(a: Account, ms: List<Movement>, today: LocalDate): Yield {
         val capital = balance(a.id, ms)
@@ -94,6 +95,11 @@ object Calc {
         if (isClosed(a)) return Yield(capital, 0.0, null, null)
         return when (a.kind) {
             Account.Kind.SAVINGS -> Yield(capital, 0.0, null, null)
+            // Acciones: el capital es lo invertido y la ganancia, lo que valen hoy menos eso. Los movimientos no cuentan.
+            Account.Kind.STOCKS -> {
+                val invested = a.holdings.sumOf { it.invested }
+                Yield(invested, a.holdings.sumOf { it.value } - invested, null, null)
+            }
             Account.Kind.TERM -> {
                 val end = date(a.endDate)
                 val total = end?.let { ChronoUnit.DAYS.between(start, it).coerceAtLeast(0) }

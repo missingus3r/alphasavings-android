@@ -8,6 +8,7 @@ import org.junit.Test
 import io.github.missingus3r.alphasavings.data.Account
 import io.github.missingus3r.alphasavings.data.Currency
 import io.github.missingus3r.alphasavings.data.Goal
+import io.github.missingus3r.alphasavings.data.Holding
 import io.github.missingus3r.alphasavings.data.Movement
 import io.github.missingus3r.alphasavings.data.Snapshot
 import java.time.LocalDate
@@ -18,6 +19,21 @@ class CalcTest {
         Movement(id, acc, amount, if (amount >= 0) Movement.Kind.IN else Movement.Kind.OUT, at, "", at, deleted)
     private fun goal(target: Double, cur: Currency, deadline: String, accountId: String? = null) =
         Goal("g", "Meta", target, cur, deadline, accountId, 0, 0)
+
+    @Test fun stocksValueComesFromHoldingsNotMovements() {
+        val a = Account("s", "Corredor", "", Currency.USD, 0, 0, kind = Account.Kind.STOCKS,
+            holdings = listOf(Holding("Farmashop", 1000.0, 1100.0), Holding("Apple", 500.0, 450.0)))
+        val ms = listOf(mov("m1", "s", 9999.0, 1))   // los movimientos no cuentan en acciones
+        val y = Calc.yieldOf(a, ms, LocalDate.of(2026, 12, 10))
+        assertEquals(1500.0, y.capital, 1e-9)
+        assertEquals(50.0, y.earned, 1e-9)
+        assertEquals(1550.0, Calc.value(a, ms, LocalDate.of(2026, 12, 10)), 1e-9)
+    }
+
+    @Test fun stocksWithoutHoldingsAreZero() {
+        val a = Account("s", "Corredor", "", Currency.USD, 0, 0, kind = Account.Kind.STOCKS)
+        assertEquals(0.0, Calc.value(a, emptyList(), LocalDate.of(2026, 12, 10)), 1e-9)
+    }
 
     @Test fun balanceIgnoresDeleted() {
         val ms = listOf(mov("1", "a", 1000.0, 1), mov("2", "a", -200.0, 2), mov("3", "a", 50.0, 3, deleted = true), mov("4", "b", 9.0, 4))
