@@ -141,6 +141,27 @@ fun AhorrosScreen(app: App, p: Palette, onTheme: (String) -> Unit) {
     var closedOpen by remember { mutableStateOf(app.prefs.getBoolean("closedOpen", false)) }
     LaunchedEffect(Unit) { Privacy.hidden = app.prefs.getBoolean("hideAmounts", false) }
 
+    // Acciones con precio en vivo (símbolo + cantidad): se recalculan cada `stocksRefreshSec` (Ajustes) mientras la app
+    // está abierta. Solo se escribe si el valor cambió en más de un centavo.
+    LaunchedEffect(Unit) {
+        while (true) {
+            val refreshSec = app.prefs.getInt("stocksRefreshSec", 60)   // se relee en cada vuelta: un cambio en Ajustes vale desde la próxima
+            val live = app.store.snap.value.accounts.filter { a ->
+                !a.deleted && !Calc.isClosed(a) && a.kind == Account.Kind.STOCKS && a.holdings.any { it.live }
+            }
+            if (live.isNotEmpty()) {
+                val prices = app.markets.stockPrices(live.flatMap { a -> a.holdings.filter { it.live }.mapNotNull { it.ticker } })
+                val usd = app.rates.rate.value.uyuPerUsd
+                live.forEach { a ->
+                    // Sin cotización del dólar no se puede pasar de una moneda a otra: esas quedan como estaban.
+                    val usable = if (usd > 0) prices else prices.filterValues { (_, cur) -> cur.equals(if (a.currency == Currency.UYU) "UYU" else "USD", ignoreCase = true) }
+                    Calc.liveHoldings(app.store.snap.value.accounts.first { it.id == a.id }, usable, usd)?.let { app.store.saveHoldings(a.id, it) }
+                }
+            }
+            delay(refreshSec.coerceAtLeast(15) * 1000L)
+        }
+    }
+
     // Plazos fijos vencidos: se pregunta al abrir la app; «Después» los saltea hasta que se cierre.
     // rememberSaveable: «Después» sobrevive a girar la pantalla (la actividad se recrea).
     var snoozed by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
@@ -729,7 +750,8 @@ private fun AccountCard(a: Account, snap: Snapshot, today: LocalDate, onOpen: ()
             if (a.kind == Account.Kind.STOCKS) {
                 a.holdings.forEach { h ->
                     val gain = h.value - h.invested
-                    Text(h.name + " · " + secretMoney(h.value, a.currency) + " (" + secretSigned(gain, a.currency) +
+                    Text(h.name + (if (h.live) " · " + Calc.number(h.shares!!) + " acc. · en vivo" else "") + " · " +
+                        secretMoney(h.value, a.currency) + " (" + secretSigned(gain, a.currency) +
                         (if (h.invested > 0) ", " + Calc.percent(gain / h.invested * 100) else "") + ")",
                         color = if (gain >= 0) p.up else p.down, fontSize = 13.sp)
                 }

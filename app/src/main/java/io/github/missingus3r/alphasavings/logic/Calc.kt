@@ -3,6 +3,7 @@ package io.github.missingus3r.alphasavings.logic
 import io.github.missingus3r.alphasavings.data.Account
 import io.github.missingus3r.alphasavings.data.Currency
 import io.github.missingus3r.alphasavings.data.Goal
+import io.github.missingus3r.alphasavings.data.Holding
 import io.github.missingus3r.alphasavings.data.Movement
 import io.github.missingus3r.alphasavings.data.Snapshot
 import java.text.DecimalFormat
@@ -186,6 +187,23 @@ object Calc {
         val options = byOrder(snap.accounts).filter { it.id != term.id && !isClosed(it) && it.currency == term.currency && it.kind == Account.Kind.SAVINGS }
         val preferred = options.firstOrNull { it.kind == Account.Kind.SAVINGS && bankKey(it.bank) == bankKey(term.bank) }
         return CloseTargets(preferred, options)
+    }
+
+    /**
+     * Acciones con precio en vivo: el valor de cada una pasa a cantidad × precio, en la moneda de la cuenta
+     * (`rate` = pesos por dólar; el precio de Yahoo viene en dólares o en pesos). Devuelve null si nada cambió
+     * en más de un centavo, para no escribir de más.
+     */
+    fun liveHoldings(a: Account, prices: Map<String, Pair<Double, String>>, rate: Double): List<Holding>? {
+        var changed = false
+        val out = a.holdings.map { h ->
+            val q = h.ticker?.let { prices[it] }
+            if (!h.live || q == null) return@map h
+            val from = if (q.second.equals("UYU", ignoreCase = true)) Currency.UYU else Currency.USD
+            val v = Math.round(convert(q.first * h.shares!!, from, a.currency, rate) * 100) / 100.0
+            if (abs(v - h.value) >= 0.01) { changed = true; h.copy(value = v) } else h
+        }
+        return if (changed) out else null
     }
 
     /** Lo que vale la cuenta hoy: capital más lo que rindió. */

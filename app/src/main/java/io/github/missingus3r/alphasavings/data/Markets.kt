@@ -134,6 +134,20 @@ class Markets {
     }
 
     /**
+     * Último precio de cada acción (símbolos de Yahoo, ej. AAPL) y su moneda, por REST. Para las cuentas de
+     * Acciones: corre aunque la pestaña Mercados no esté a la vista. Los que fallan no vienen en el mapa.
+     */
+    suspend fun stockPrices(tickers: Collection<String>): Map<String, Pair<Double, String>> = kotlinx.coroutines.withContext(Dispatchers.IO) {
+        tickers.distinct().mapNotNull { t ->
+            runCatching {
+                val body = get("https://query1.finance.yahoo.com/v8/finance/chart/" + java.net.URLEncoder.encode(t, "UTF-8") + "?interval=1d&range=1d")!!
+                val meta = json.parseToJsonElement(body).jsonObject["chart"]!!.jsonObject["result"]!!.jsonArray[0].jsonObject["meta"]!!.jsonObject
+                t to (meta.num("regularMarketPrice")!! to (meta.str("currency") ?: "USD"))
+            }.getOrNull()
+        }.toMap()
+    }
+
+    /**
      * Precios para el gráfico según el rango (D1, W1, M1, M3, Y1, MAX). Binance: velas; Yahoo: el
      * mismo rango con el intervalo que corresponde. Lista vacía si no hay datos.
      */

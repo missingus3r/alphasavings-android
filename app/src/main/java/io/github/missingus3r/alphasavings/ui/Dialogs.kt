@@ -84,11 +84,15 @@ private val BANKS = listOf(
     "Prex", "Mercado Pago", "Midinero", "OCA Blue", "Ripio",
 )
 
-/** Acciones para elegir con un toque; cualquier otra se escribe a mano. */
-private val STOCKS = listOf("Farmashop", "Apple", "Nvidia", "Microsoft", "Tesla", "Amazon", "Google", "Meta")
+/** Acciones para elegir con un toque y su símbolo de Yahoo (null = sin precio en vivo); cualquier otra se escribe a mano. */
+private val STOCKS = listOf("Farmashop" to null, "Apple" to "AAPL", "Nvidia" to "NVDA", "Microsoft" to "MSFT",
+    "Tesla" to "TSLA", "Amazon" to "AMZN", "Google" to "GOOGL", "Meta" to "META")
+
+/** Un símbolo de bolsa escrito a mano (AMD, BRK-B): así la acción también tiene precio en vivo. */
+private val TICKER = Regex("^[A-Z][A-Z0-9.\\-]{0,7}$")
 
 /** Una acción mientras se edita: los montos como texto, tal cual se escriben. */
-private data class HoldingDraft(val name: String, val invested: String, val value: String)
+private data class HoldingDraft(val name: String, val invested: String, val value: String, val ticker: String? = null, val shares: String = "")
 
 /** Opción elegida con el color de acento (el gris por defecto no se distinguía). */
 @Composable
@@ -131,16 +135,24 @@ fun AccountDialog(
     // Las inversiones nuevas arrancan con interés simple; las de antes (sin el dato) eran compuestas.
     var compound by remember { mutableStateOf(account?.takeIf { it.kind == Account.Kind.INVEST }?.let { Calc.isCompound(it) } ?: false) }
     val rate = Calc.parseAmount(rateText)?.takeIf { it >= 0 }
-    var holdings by remember { mutableStateOf(account?.holdings.orEmpty().map { HoldingDraft(it.name, Calc.number(it.invested), Calc.number(it.value)) }) }
+    var holdings by remember { mutableStateOf(account?.holdings.orEmpty().map {
+        HoldingDraft(it.name, Calc.number(it.invested), Calc.number(it.value), it.ticker, it.shares?.let { s -> Calc.number(s) } ?: "")
+    }) }
     var otherStock by remember { mutableStateOf("") }
     val stocks = kind == Account.Kind.STOCKS
-    val parsed = holdings.map { h -> Calc.parseAmount(h.invested)?.takeIf { it >= 0 }?.let { i -> Calc.parseAmount(h.value)?.takeIf { it >= 0 }?.let { v -> Holding(h.name, i, v) } } }
+    val parsed = holdings.map { h ->
+        val shares = if (h.shares.isBlank()) null else (Calc.parseAmount(h.shares)?.takeIf { it > 0 } ?: return@map null)
+        // Con cantidad y símbolo, el valor lo pone el precio en vivo: si todavía no se escribió, arranca en lo invertido.
+        val inv = Calc.parseAmount(h.invested)?.takeIf { it >= 0 } ?: return@map null
+        val v = Calc.parseAmount(h.value)?.takeIf { it >= 0 } ?: (if (shares != null && h.ticker != null && h.value.isBlank()) inv else return@map null)
+        Holding(h.name, inv, v, h.ticker, if (h.ticker != null) shares else null)
+    }
     val yields = kind == Account.Kind.TERM || kind == Account.Kind.INVEST
     val valid = bank.isNotBlank() && (!yields || rate != null) && (kind != Account.Kind.TERM || end > start) &&
         (!stocks || (holdings.isNotEmpty() && parsed.all { it != null }))
     fun toggleStock(name: String) {
         holdings = if (holdings.any { it.name.equals(name, ignoreCase = true) }) holdings.filterNot { it.name.equals(name, ignoreCase = true) }
-        else holdings + HoldingDraft(name, "", "")
+        else holdings + HoldingDraft(name, "", "", STOCKS.firstOrNull { it.first == name }?.second)
     }
 
     TrackModal()
@@ -181,7 +193,7 @@ fun AccountDialog(
                 if (stocks) {
                     Text("Acciones (tocá para elegir una o varias)", color = p.muted, fontSize = 13.sp)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        (STOCKS + holdings.map { it.name }.filter { n -> STOCKS.none { it.equals(n, ignoreCase = true) } }).forEach { s ->
+                        (STOCKS.map { it.first } + holdings.map { it.name }.filter { n -> STOCKS.none { it.first.equals(n, ignoreCase = true) } }).forEach { s ->
                             val sel = holdings.any { it.name.equals(s, ignoreCase = true) }
                             Text(s, fontSize = 13.sp, color = if (sel) p.onAccent else p.text,
                                 modifier = Modifier.clip(RoundedCornerShape(8.dp))
@@ -193,11 +205,20 @@ fun AccountDialog(
                         OutlinedTextField(otherStock, { otherStock = it }, singleLine = true, modifier = Modifier.weight(1f),
                             label = { Text("Otra acción") })
                         TextButton(enabled = otherStock.isNotBlank() && holdings.none { it.name.equals(otherStock.trim(), ignoreCase = true) },
-                            onClick = { holdings = holdings + HoldingDraft(otherStock.trim(), "", ""); otherStock = "" }) { Text("Agregar") }
+                            onClick = {
+                                val n = otherStock.trim()
+                                holdings = holdings + HoldingDraft(n, "", "", n.takeIf { TICKER.matches(it) })
+                                otherStock = ""
+                            }) { Text("Agregar") }
                     }
                     holdings.forEachIndexed { i, h ->
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(h.name, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = p.text)
+                            Text(h.name + (h.ticker?.let { " · $it" } ?: ""), fontWeight = FontWeight.Bold, fontSize = 14.sp, color = p.text)
+                            if (h.ticker != null) {
+                                OutlinedTextField(h.shares, { v -> holdings = holdings.toMutableList().also { it[i] = h.copy(shares = v) } },
+                                    singleLine = true, modifier = Modifier.fillMaxWidth(), label = { Text("Cantidad de acciones (para el precio en vivo)") },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+                            }
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedTextField(h.invested, { v -> holdings = holdings.toMutableList().also { it[i] = h.copy(invested = v) } },
                                     singleLine = true, modifier = Modifier.weight(1f), label = { Text("Invertido") },
@@ -209,7 +230,8 @@ fun AccountDialog(
                         }
                     }
                     if (holdings.isEmpty()) Text("Elegí al menos una acción.", color = p.muted, fontSize = 13.sp)
-                    else Text("Montos en ${currency.label.lowercase()}. Cuando cambie el precio, editá la cuenta y actualizá «Valor hoy».", color = p.muted, fontSize = 13.sp)
+                    else Text("Montos en ${currency.label.lowercase()}. Con símbolo y cantidad, «Valor hoy» se actualiza solo con el precio en vivo " +
+                        "(el intervalo está en Ajustes); las demás se actualizan a mano editando la cuenta.", color = p.muted, fontSize = 13.sp)
                 }
                 if (yields) {
                     OutlinedTextField(rateText, { rateText = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),

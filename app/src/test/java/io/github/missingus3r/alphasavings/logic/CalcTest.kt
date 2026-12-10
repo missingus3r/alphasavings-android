@@ -30,6 +30,22 @@ class CalcTest {
         assertEquals(1550.0, Calc.value(a, ms, LocalDate.of(2026, 12, 10)), 1e-9)
     }
 
+    @Test fun liveHoldingsUsesSharesTimesPriceInAccountCurrency() {
+        val a = Account("s", "Corredor", "", Currency.UYU, 0, 0, kind = Account.Kind.STOCKS, holdings = listOf(
+            Holding("Apple", 8000.0, 8000.0, "AAPL", 2.0), Holding("Farmashop", 5000.0, 5100.0)))
+        assertNull(Calc.liveHoldings(a, mapOf("AAPL" to (100.0 to "USD")), 40.0))   // 2 × 100 USD × 40 = 8000: no cambia...
+        val out2 = Calc.liveHoldings(a, mapOf("AAPL" to (110.0 to "USD")), 40.0)!!
+        assertEquals(8800.0, out2[0].value, 1e-9)     // ...a 110 sí
+        assertEquals(5100.0, out2[1].value, 1e-9)     // sin símbolo queda a mano
+    }
+
+    @Test fun liveHoldingsReturnsNullWhenNothingMoves() {
+        val a = Account("s", "Corredor", "", Currency.USD, 0, 0, kind = Account.Kind.STOCKS,
+            holdings = listOf(Holding("Nvidia", 300.0, 400.0, "NVDA", 2.0)))
+        assertNull(Calc.liveHoldings(a, mapOf("NVDA" to (200.0 to "USD")), 40.0))
+        assertNull(Calc.liveHoldings(a, emptyMap(), 40.0))
+    }
+
     @Test fun stocksWithoutHoldingsAreZero() {
         val a = Account("s", "Corredor", "", Currency.USD, 0, 0, kind = Account.Kind.STOCKS)
         assertEquals(0.0, Calc.value(a, emptyList(), LocalDate.of(2026, 12, 10)), 1e-9)

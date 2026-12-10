@@ -53,9 +53,15 @@ data class Account(
     enum class Kind(val label: String) { SAVINGS("Caja de ahorro"), TERM("Plazo fijo"), INVEST("Inversión"), STOCKS("Acciones") }
 }
 
-/** Una acción de una cuenta de tipo Acciones: `invested` es lo que se pagó y `value` lo que vale hoy, en la moneda de la cuenta. */
+/**
+ * Una acción de una cuenta de tipo Acciones: `invested` es lo que se pagó y `value` lo que vale hoy, en la moneda de la
+ * cuenta. Con `ticker` (símbolo de Yahoo, ej. AAPL) y `shares` (cuántas), el celular actualiza `value` solo con el precio
+ * en vivo; sin ellos (Farmashop y la bolsa de Montevideo) se carga a mano.
+ */
 @Serializable
-data class Holding(val name: String, val invested: Double, val value: Double)
+data class Holding(val name: String, val invested: Double, val value: Double, val ticker: String? = null, val shares: Double? = null) {
+    val live get() = !ticker.isNullOrBlank() && (shares ?: 0.0) > 0
+}
 
 /**
  * `amount` con signo: positivo ingresa, negativo saca. Un ajuste de saldo (`SET`) es la diferencia:

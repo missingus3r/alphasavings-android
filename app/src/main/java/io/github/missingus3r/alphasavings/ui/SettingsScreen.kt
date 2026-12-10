@@ -1,5 +1,9 @@
 package io.github.missingus3r.alphasavings.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -69,6 +73,26 @@ fun SettingsScreen(app: App, p: Palette, pad: PaddingValues, onTheme: (String) -
         Column(Modifier.widthIn(max = 640.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Tema", fontSize = 20.sp, fontWeight = FontWeight.Bold)
             FlatCard { ThemeGrid(p.key, onTheme) }
+
+            Text("Acciones en vivo", fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
+            FlatCard {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    var every by remember { mutableStateOf(app.prefs.getInt("stocksRefreshSec", 60)) }
+                    Text("Cada cuánto se actualiza el precio de las acciones con símbolo y cantidad", color = p.muted, fontSize = 13.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(30 to "30 s", 60 to "1 min", 300 to "5 min", 900 to "15 min").forEach { (sec, label) ->
+                            val sel = every == sec
+                            Text(label, fontSize = 14.sp, color = if (sel) p.onAccent else p.text,
+                                modifier = Modifier.clip(RoundedCornerShape(8.dp))
+                                    .background(if (sel) p.accent else p.muted.copy(alpha = 0.15f))
+                                    .clickable { every = sec; app.prefs.edit().putInt("stocksRefreshSec", sec).apply() }
+                                    .padding(horizontal = 12.dp, vertical = 8.dp))
+                        }
+                    }
+                    Text("Solo mientras la app está abierta. Farmashop y la bolsa de Montevideo no tienen precio en vivo: se actualizan a mano.",
+                        color = p.muted, fontSize = 12.sp)
+                }
+            }
 
             Text("Base de datos", fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
             FlatCard {

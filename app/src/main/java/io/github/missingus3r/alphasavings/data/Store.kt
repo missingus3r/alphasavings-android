@@ -61,6 +61,12 @@ class Store(private val file: File) {
         s.copy(accounts = s.accounts.upsert(a))
     }
 
+    /** Valores nuevos de las acciones (precio en vivo), sin tocar nada más de la cuenta. */
+    fun saveHoldings(id: String, holdings: List<Holding>) = edit { s ->
+        val old = s.accounts.find { it.id == id } ?: return@edit s
+        s.copy(accounts = s.accounts.upsert(old.copy(holdings = holdings, updatedAt = now())))
+    }
+
     /** El interés de un plazo vencido, como corrección (no es plata nueva: ya contaba en el total). Null si no hay. */
     private fun interestMovement(a: Account, ms: List<Movement>, t: Long): Movement? {
         val interest = Math.round(Calc.extendPlan(a, ms, LocalDate.now()).interest * 100) / 100.0
