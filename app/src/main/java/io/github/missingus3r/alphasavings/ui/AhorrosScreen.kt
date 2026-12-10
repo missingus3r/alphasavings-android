@@ -528,16 +528,19 @@ fun kindColor(k: Account.Kind): Color = when (k) {
 
 /** Qué color es cada tipo de cuenta (solo los tipos que hay, si son más de uno). */
 @Composable
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 private fun KindLegend(accounts: List<Account>) {
     val p = LocalPalette.current
     val kinds = Account.Kind.entries.filter { k -> accounts.any { it.kind == k } }
     if (kinds.size < 2) return
-    Row(horizontalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.padding(horizontal = 4.dp)) {
+    // FlowRow: con los cuatro tipos no entran en una línea y «Acciones» se partía en sílabas (Bruno, 10/12).
+    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(horizontal = 4.dp)) {
         kinds.forEach { k ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(12.dp).clip(RoundedCornerShape(3.dp)).background(kindColor(k).copy(alpha = 0.45f)))
                 Spacer(Modifier.width(6.dp))
-                Text(k.label, color = p.muted, fontSize = 13.sp)
+                Text(k.label, color = p.muted, fontSize = 13.sp, maxLines = 1, softWrap = false)
             }
         }
     }
