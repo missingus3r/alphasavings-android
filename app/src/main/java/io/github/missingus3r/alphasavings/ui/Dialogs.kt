@@ -141,11 +141,16 @@ fun AccountDialog(
     var otherStock by remember { mutableStateOf("") }
     val stocks = kind == Account.Kind.STOCKS
     val parsed = holdings.map { h ->
-        val shares = if (h.shares.isBlank()) null else (Calc.parseAmount(h.shares)?.takeIf { it > 0 } ?: return@map null)
-        // Con cantidad y símbolo, el valor lo pone el precio en vivo: si todavía no se escribió, arranca en lo invertido.
         val inv = Calc.parseAmount(h.invested)?.takeIf { it >= 0 } ?: return@map null
-        val v = Calc.parseAmount(h.value)?.takeIf { it >= 0 } ?: (if (shares != null && h.ticker != null && h.value.isBlank()) inv else return@map null)
-        Holding(h.name, inv, v, h.ticker, if (h.ticker != null) shares else null)
+        if (h.ticker != null) {
+            // Con símbolo el valor lo pone el precio en vivo: solo se pide cuántas. Hasta el primer precio vale lo de antes (o lo invertido).
+            val shares = Calc.parseAmount(h.shares)?.takeIf { it > 0 } ?: return@map null
+            val before = account?.holdings?.firstOrNull { it.ticker == h.ticker && it.shares == shares }?.value
+            Holding(h.name, inv, before ?: inv, h.ticker, shares)
+        } else {
+            val v = Calc.parseAmount(h.value)?.takeIf { it >= 0 } ?: return@map null
+            Holding(h.name, inv, v)
+        }
     }
     val yields = kind == Account.Kind.TERM || kind == Account.Kind.INVEST
     val valid = bank.isNotBlank() && (!yields || rate != null) && (kind != Account.Kind.TERM || end > start) &&
@@ -214,24 +219,26 @@ fun AccountDialog(
                     holdings.forEachIndexed { i, h ->
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(h.name + (h.ticker?.let { " · $it" } ?: ""), fontWeight = FontWeight.Bold, fontSize = 14.sp, color = p.text)
-                            if (h.ticker != null) {
-                                OutlinedTextField(h.shares, { v -> holdings = holdings.toMutableList().also { it[i] = h.copy(shares = v) } },
-                                    singleLine = true, modifier = Modifier.fillMaxWidth(), label = { Text("Cantidad de acciones (para el precio en vivo)") },
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
-                            }
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (h.ticker != null) {
+                                    OutlinedTextField(h.shares, { v -> holdings = holdings.toMutableList().also { it[i] = h.copy(shares = v) } },
+                                        singleLine = true, modifier = Modifier.weight(1f), label = { Text("Cantidad") },
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+                                }
                                 OutlinedTextField(h.invested, { v -> holdings = holdings.toMutableList().also { it[i] = h.copy(invested = v) } },
                                     singleLine = true, modifier = Modifier.weight(1f), label = { Text("Invertido") },
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
-                                OutlinedTextField(h.value, { v -> holdings = holdings.toMutableList().also { it[i] = h.copy(value = v) } },
-                                    singleLine = true, modifier = Modifier.weight(1f), label = { Text("Valor hoy") },
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+                                if (h.ticker == null) {
+                                    OutlinedTextField(h.value, { v -> holdings = holdings.toMutableList().also { it[i] = h.copy(value = v) } },
+                                        singleLine = true, modifier = Modifier.weight(1f), label = { Text("Valor hoy") },
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+                                }
                             }
                         }
                     }
                     if (holdings.isEmpty()) Text("Elegí al menos una acción.", color = p.muted, fontSize = 13.sp)
-                    else Text("Montos en ${currency.label.lowercase()}. Con símbolo y cantidad, «Valor hoy» se actualiza solo con el precio en vivo " +
-                        "(el intervalo está en Ajustes); las demás se actualizan a mano editando la cuenta.", color = p.muted, fontSize = 13.sp)
+                    else Text("Montos en ${currency.label.lowercase()}. Las que tienen símbolo (AAPL, NVDA…) toman el valor solas con el precio en vivo " +
+                        "(el intervalo está en Ajustes). Las que no (Farmashop) llevan «Valor hoy» a mano.", color = p.muted, fontSize = 13.sp)
                 }
                 if (yields) {
                     OutlinedTextField(rateText, { rateText = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),

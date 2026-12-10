@@ -143,7 +143,12 @@ fun AhorrosScreen(app: App, p: Palette, onTheme: (String) -> Unit) {
 
     // Acciones con precio en vivo (símbolo + cantidad): se recalculan cada `stocksRefreshSec` (Ajustes) mientras la app
     // está abierta. Solo se escribe si el valor cambió en más de un centavo.
-    LaunchedEffect(Unit) {
+    // Últimos precios (en memoria, no se sincronizan): sirven para la ganancia del día del encabezado.
+    var stockQuotes by remember { mutableStateOf<Map<String, io.github.missingus3r.alphasavings.data.StockQuote>>(emptyMap()) }
+    // La vuelta arranca de nuevo (y pide precios al toque) cada vez que cambian las acciones en vivo: una nueva no espera el intervalo.
+    val stocksKey = snap.accounts.filter { !it.deleted && it.kind == Account.Kind.STOCKS }
+        .joinToString("|") { a -> a.id + ":" + a.holdings.filter { it.live }.joinToString(",") { "${it.ticker}x${it.shares}" } }
+    LaunchedEffect(stocksKey) {
         while (true) {
             val refreshSec = app.prefs.getInt("stocksRefreshSec", 60)   // se relee en cada vuelta: un cambio en Ajustes vale desde la próxima
             val live = app.store.snap.value.accounts.filter { a ->
@@ -151,10 +156,11 @@ fun AhorrosScreen(app: App, p: Palette, onTheme: (String) -> Unit) {
             }
             if (live.isNotEmpty()) {
                 val prices = app.markets.stockPrices(live.flatMap { a -> a.holdings.filter { it.live }.mapNotNull { it.ticker } })
+                if (prices.isNotEmpty()) stockQuotes = prices
                 val usd = app.rates.rate.value.uyuPerUsd
                 live.forEach { a ->
                     // Sin cotización del dólar no se puede pasar de una moneda a otra: esas quedan como estaban.
-                    val usable = if (usd > 0) prices else prices.filterValues { (_, cur) -> cur.equals(if (a.currency == Currency.UYU) "UYU" else "USD", ignoreCase = true) }
+                    val usable = if (usd > 0) prices else prices.filterValues { q -> q.currency.equals(if (a.currency == Currency.UYU) "UYU" else "USD", ignoreCase = true) }
                     Calc.liveHoldings(app.store.snap.value.accounts.first { it.id == a.id }, usable, usd)?.let { app.store.saveHoldings(a.id, it) }
                 }
             }
@@ -227,6 +233,7 @@ fun AhorrosScreen(app: App, p: Palette, onTheme: (String) -> Unit) {
             ) { pad ->
                 when (tab) {
                     Tab.SAVINGS -> Content(snap, rate.uyuPerUsd, rate.at, today, emergencyPct, compact,
+                        dayChange = Calc.dayChange(snap.accounts, stockQuotes, rate.uyuPerUsd),
                         onCompact = { compact = !compact; app.prefs.edit().putBoolean("compactAccounts", compact).apply() },
                         goalsFolded = goalsFolded,
                         onFoldGoals = { goalsFolded = !goalsFolded; app.prefs.edit().putBoolean("goalsFolded", goalsFolded).apply() },
@@ -329,7 +336,7 @@ fun sortedGoals(snap: Snapshot) =
 @Composable
 private fun Content(
     snap: Snapshot, rate: Double, rateAt: Long, today: LocalDate, emergencyPct: Double,
-    compact: Boolean, onCompact: () -> Unit,
+    compact: Boolean, dayChange: Calc.DayChange?, onCompact: () -> Unit,
     goalsFolded: Boolean, onFoldGoals: () -> Unit, emergencyFolded: Boolean, onFoldEmergency: () -> Unit,
     banksOpen: Set<String>, onToggleBank: (String) -> Unit, closedOpen: Boolean, onToggleClosed: () -> Unit,
     pad: PaddingValues, open: (Open) -> Unit,
@@ -352,7 +359,7 @@ private fun Content(
         verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier.fillMaxSize(),
     ) {
-        item(span = full) { TotalCard(snap, rate, rateAt, today) }
+        item(span = full) { TotalCard(snap, rate, rateAt, today, dayChange) }
         item(span = full) { EmergencyCard(snap, rate, today, emergencyPct, emergencyFolded, onFoldEmergency) { open(Open.Emergency) } }
 
         item(span = full) {
@@ -568,7 +575,7 @@ private fun Hint(text: String) {
 }
 
 @Composable
-private fun TotalCard(snap: Snapshot, rate: Double, rateAt: Long, today: LocalDate) {
+private fun TotalCard(snap: Snapshot, rate: Double, rateAt: Long, today: LocalDate, dayChange: Calc.DayChange? = null) {
     val p = LocalPalette.current
     val on = p.onAccent
     val live = snap.accounts.filter { !it.deleted }
@@ -593,6 +600,14 @@ private fun TotalCard(snap: Snapshot, rate: Double, rateAt: Long, today: LocalDa
                 letterSpacing = (-0.5).sp, lineHeight = bigSize)
             Text("≈ " + secretMoney(Calc.total(snap, Currency.USD, rate, today), Currency.USD), color = on,
                 fontSize = 22.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            if (dayChange != null) {
+                // Ganancia o pérdida del día de las acciones en vivo, contra el cierre anterior: verde si sube, rojo si baja.
+                val c = if (dayChange.uyu >= 0) p.up else p.down
+                Text("Acciones hoy: " + secretSigned(dayChange.uyu, Currency.UYU) + " (" + Calc.percent(dayChange.pct) + ")",
+                    color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(top = 8.dp).clip(RoundedCornerShape(50)).background(c)
+                        .padding(horizontal = 12.dp, vertical = 4.dp))
+            }
             Spacer(Modifier.height(16.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 StatPill("En pesos", secretMoney(inUyu, Currency.UYU), on, Modifier.weight(1f))
@@ -765,10 +780,8 @@ private fun AccountCard(a: Account, snap: Snapshot, today: LocalDate, onOpen: ()
                 Text("Sin movimientos", color = p.muted, fontSize = 13.sp)
             }
             Spacer(Modifier.height(10.dp))
-            if (a.kind == Account.Kind.STOCKS) {
-                // Las acciones no tienen movimientos: el valor se actualiza editando la cuenta.
-                if (!Calc.isClosed(a)) PillButton("Actualizar valores", p.accent, Modifier.fillMaxWidth()) { onEdit() }
-            } else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Las acciones no tienen Ingresar/Sacar: su valor se actualiza solo con el precio en vivo (y se editan desde el detalle).
+            if (a.kind != Account.Kind.STOCKS) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 PillButton("+ Ingresar", p.up, Modifier.weight(1f)) { onMove(MoveMode.IN) }
                 PillButton("− Sacar", p.down, Modifier.weight(1f)) { onMove(MoveMode.OUT) }
             }

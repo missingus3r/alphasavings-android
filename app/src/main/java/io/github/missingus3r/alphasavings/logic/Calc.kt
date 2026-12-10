@@ -4,6 +4,7 @@ import io.github.missingus3r.alphasavings.data.Account
 import io.github.missingus3r.alphasavings.data.Currency
 import io.github.missingus3r.alphasavings.data.Goal
 import io.github.missingus3r.alphasavings.data.Holding
+import io.github.missingus3r.alphasavings.data.StockQuote
 import io.github.missingus3r.alphasavings.data.Movement
 import io.github.missingus3r.alphasavings.data.Snapshot
 import java.text.DecimalFormat
@@ -194,16 +195,44 @@ object Calc {
      * (`rate` = pesos por dólar; el precio de Yahoo viene en dólares o en pesos). Devuelve null si nada cambió
      * en más de un centavo, para no escribir de más.
      */
-    fun liveHoldings(a: Account, prices: Map<String, Pair<Double, String>>, rate: Double): List<Holding>? {
+    fun liveHoldings(a: Account, prices: Map<String, StockQuote>, rate: Double): List<Holding>? {
         var changed = false
         val out = a.holdings.map { h ->
             val q = h.ticker?.let { prices[it] }
             if (!h.live || q == null) return@map h
-            val from = if (q.second.equals("UYU", ignoreCase = true)) Currency.UYU else Currency.USD
-            val v = Math.round(convert(q.first * h.shares!!, from, a.currency, rate) * 100) / 100.0
+            val from = quoteCurrency(q)
+            val v = Math.round(convert(q.price * h.shares!!, from, a.currency, rate) * 100) / 100.0
             if (abs(v - h.value) >= 0.01) { changed = true; h.copy(value = v) } else h
         }
         return if (changed) out else null
+    }
+
+    private fun quoteCurrency(q: StockQuote) = if (q.currency.equals("UYU", ignoreCase = true)) Currency.UYU else Currency.USD
+
+    /** Ganancia o pérdida del día de las acciones en vivo (contra el cierre anterior), en pesos, y su %. */
+    data class DayChange(val uyu: Double, val pct: Double)
+
+    /**
+     * Suma, en pesos, cantidad × (precio − cierre anterior) de cada acción con precio en vivo de las cuentas
+     * abiertas. El % es sobre lo que valían al cierre anterior. Null si no hay ninguna con los dos precios.
+     */
+    fun dayChange(accounts: List<Account>, prices: Map<String, StockQuote>, rate: Double): DayChange? {
+        var change = 0.0
+        var before = 0.0
+        var any = false
+        accounts.filter { !it.deleted && !isClosed(it) && it.kind == Account.Kind.STOCKS }.forEach { a ->
+            a.holdings.filter { it.live }.forEach { h ->
+                val q = prices[h.ticker] ?: return@forEach
+                val prev = q.prevClose ?: return@forEach
+                val from = quoteCurrency(q)
+                if (from != Currency.UYU && rate <= 0) return@forEach
+                val n = h.shares!!
+                change += convert(n * (q.price - prev), from, Currency.UYU, rate)
+                before += convert(n * prev, from, Currency.UYU, rate)
+                any = true
+            }
+        }
+        return if (any) DayChange(change, if (before > 0) change / before * 100 else 0.0) else null
     }
 
     /** Lo que vale la cuenta hoy: capital más lo que rindió. */

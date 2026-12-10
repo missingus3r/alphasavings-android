@@ -9,6 +9,7 @@ import io.github.missingus3r.alphasavings.data.Account
 import io.github.missingus3r.alphasavings.data.Currency
 import io.github.missingus3r.alphasavings.data.Goal
 import io.github.missingus3r.alphasavings.data.Holding
+import io.github.missingus3r.alphasavings.data.StockQuote
 import io.github.missingus3r.alphasavings.data.Movement
 import io.github.missingus3r.alphasavings.data.Snapshot
 import java.time.LocalDate
@@ -33,8 +34,8 @@ class CalcTest {
     @Test fun liveHoldingsUsesSharesTimesPriceInAccountCurrency() {
         val a = Account("s", "Corredor", "", Currency.UYU, 0, 0, kind = Account.Kind.STOCKS, holdings = listOf(
             Holding("Apple", 8000.0, 8000.0, "AAPL", 2.0), Holding("Farmashop", 5000.0, 5100.0)))
-        assertNull(Calc.liveHoldings(a, mapOf("AAPL" to (100.0 to "USD")), 40.0))   // 2 × 100 USD × 40 = 8000: no cambia...
-        val out2 = Calc.liveHoldings(a, mapOf("AAPL" to (110.0 to "USD")), 40.0)!!
+        assertNull(Calc.liveHoldings(a, mapOf("AAPL" to StockQuote(100.0, null, "USD")), 40.0))   // 2 × 100 USD × 40 = 8000: no cambia...
+        val out2 = Calc.liveHoldings(a, mapOf("AAPL" to StockQuote(110.0, null, "USD")), 40.0)!!
         assertEquals(8800.0, out2[0].value, 1e-9)     // ...a 110 sí
         assertEquals(5100.0, out2[1].value, 1e-9)     // sin símbolo queda a mano
     }
@@ -42,8 +43,17 @@ class CalcTest {
     @Test fun liveHoldingsReturnsNullWhenNothingMoves() {
         val a = Account("s", "Corredor", "", Currency.USD, 0, 0, kind = Account.Kind.STOCKS,
             holdings = listOf(Holding("Nvidia", 300.0, 400.0, "NVDA", 2.0)))
-        assertNull(Calc.liveHoldings(a, mapOf("NVDA" to (200.0 to "USD")), 40.0))
+        assertNull(Calc.liveHoldings(a, mapOf("NVDA" to StockQuote(200.0, null, "USD")), 40.0))
         assertNull(Calc.liveHoldings(a, emptyMap(), 40.0))
+    }
+
+    @Test fun dayChangeSumsLiveHoldingsAgainstPreviousClose() {
+        val a = Account("s", "Corredor", "", Currency.USD, 0, 0, kind = Account.Kind.STOCKS, holdings = listOf(
+            Holding("Apple", 300.0, 220.0, "AAPL", 2.0), Holding("Farmashop", 100.0, 100.0)))
+        val d = Calc.dayChange(listOf(a), mapOf("AAPL" to StockQuote(110.0, 100.0, "USD")), 40.0)!!
+        assertEquals(800.0, d.uyu, 1e-9)        // 2 × (110 − 100) USD × 40
+        assertEquals(10.0, d.pct, 1e-9)         // sobre 2 × 100 × 40
+        assertNull(Calc.dayChange(listOf(a), mapOf("AAPL" to StockQuote(110.0, null, "USD")), 40.0))
     }
 
     @Test fun stocksWithoutHoldingsAreZero() {
