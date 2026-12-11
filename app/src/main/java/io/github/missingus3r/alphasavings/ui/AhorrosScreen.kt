@@ -233,7 +233,7 @@ fun AhorrosScreen(app: App, p: Palette, onTheme: (String) -> Unit) {
             ) { pad ->
                 when (tab) {
                     Tab.SAVINGS -> Content(snap, rate.uyuPerUsd, rate.at, today, emergencyPct, compact,
-                        dayChange = Calc.dayChange(snap.accounts, stockQuotes, rate.uyuPerUsd),
+                        dayChange = Calc.totalDayChange(snap, stockQuotes, rate.uyuPerUsd, today),
                         onCompact = { compact = !compact; app.prefs.edit().putBoolean("compactAccounts", compact).apply() },
                         goalsFolded = goalsFolded,
                         onFoldGoals = { goalsFolded = !goalsFolded; app.prefs.edit().putBoolean("goalsFolded", goalsFolded).apply() },
@@ -605,9 +605,9 @@ private fun TotalCard(snap: Snapshot, rate: Double, rateAt: Long, today: LocalDa
             Text("≈ " + secretMoney(Calc.total(snap, Currency.USD, rate, today), Currency.USD), color = on,
                 fontSize = 22.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
             if (dayChange != null) {
-                // Ganancia o pérdida del día de las acciones en vivo, contra el cierre anterior: verde si sube, rojo si baja.
+                // Cuánto cambió el total desde ayer (ingresos, intereses y acciones en vivo): verde si sube, rojo si baja.
                 val c = if (dayChange.uyu >= 0) p.up else p.down
-                Text("Acciones hoy: " + secretSigned(dayChange.uyu, Currency.UYU) + " (" + Calc.percent(dayChange.pct) + ")",
+                Text("Hoy vs. ayer: " + secretSigned(dayChange.uyu, Currency.UYU) + " (" + Calc.percent(dayChange.pct) + ")",
                     color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(top = 8.dp).clip(RoundedCornerShape(50)).background(c)
                         .padding(horizontal = 12.dp, vertical = 4.dp))

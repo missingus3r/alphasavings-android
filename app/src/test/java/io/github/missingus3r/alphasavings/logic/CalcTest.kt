@@ -56,6 +56,22 @@ class CalcTest {
         assertNull(Calc.dayChange(listOf(a), mapOf("AAPL" to StockQuote(110.0, null, "USD")), 40.0))
     }
 
+    @Test fun totalDayChangeCountsTodaysMovesAndStockMoves() {
+        val today = LocalDate.of(2026, 12, 11)
+        val z = java.time.ZoneId.systemDefault()
+        val yest = today.minusDays(1).atTime(12, 0).atZone(z).toInstant().toEpochMilli()
+        val now = today.atTime(9, 0).atZone(z).toInstant().toEpochMilli()
+        val caja = Account("c", "B", "1", Currency.UYU, 0, 0)
+        val acc = Account("s", "Corredor", "", Currency.USD, 0, 0, kind = Account.Kind.STOCKS,
+            holdings = listOf(Holding("VOO", 600.0, 660.0, "VOO", 1.0)))
+        val ms = listOf(mov("m1", "c", 1000.0, yest), mov("m2", "c", 200.0, now))
+        val snap = Snapshot(accounts = listOf(caja, acc), movements = ms)
+        // Ayer: caja 1000 + VOO 1 × 600 (cierre anterior) × 40 = 25.000. Hoy: 1200 + 660 × 40 = 27.600.
+        val d = Calc.totalDayChange(snap, mapOf("VOO" to StockQuote(660.0, 600.0, "USD")), 40.0, today)!!
+        assertEquals(2600.0, d.uyu, 1e-6)
+        assertEquals(10.4, d.pct, 1e-6)
+    }
+
     @Test fun stocksWithoutHoldingsAreZero() {
         val a = Account("s", "Corredor", "", Currency.USD, 0, 0, kind = Account.Kind.STOCKS)
         assertEquals(0.0, Calc.value(a, emptyList(), LocalDate.of(2026, 12, 10)), 1e-9)

@@ -235,6 +235,34 @@ object Calc {
         return if (any) DayChange(change, if (before > 0) change / before * 100 else 0.0) else null
     }
 
+    /**
+     * Cuánto cambió el total desde ayer (fin del día anterior), en pesos y en %: ingresos y retiros de hoy,
+     * intereses del día y, en las acciones con precio en vivo, la diferencia contra el cierre anterior.
+     * Las dos puntas se pasan a pesos con el dólar de hoy, así el tipo de cambio no mueve el resultado.
+     * Null si ayer no había nada.
+     */
+    fun totalDayChange(snap: Snapshot, prices: Map<String, StockQuote>, rate: Double, today: LocalDate): DayChange? {
+        val start = today.atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val before = snap.movements.filter { it.at < start }
+        val yesterday = today.minusDays(1)
+        var now = 0.0
+        var prev = 0.0
+        snap.accounts.filter { !it.deleted }.forEach { a ->
+            now += convert(value(a, snap.movements, today), a.currency, Currency.UYU, rate)
+            if (a.createdAt >= start) return@forEach
+            // Una cuenta cerrada hoy ayer seguía abierta.
+            val then = if (a.closedAt != null && a.closedAt >= start) a.copy(closedAt = null) else a
+            val v = if (then.kind == Account.Kind.STOCKS) then.holdings.sumOf { h ->
+                val q = h.ticker?.let { prices[it] }
+                val pc = q?.prevClose
+                if (h.live && q != null && pc != null && q.price > 0) h.value * pc / q.price else h.value
+            } else value(then, before, yesterday)
+            prev += convert(v, a.currency, Currency.UYU, rate)
+        }
+        if (prev <= 0.005) return null
+        return DayChange(now - prev, (now - prev) / prev * 100)
+    }
+
     /** Lo que vale la cuenta hoy: capital más lo que rindió. */
     fun value(a: Account, ms: List<Movement>, today: LocalDate): Double = yieldOf(a, ms, today).value
 
