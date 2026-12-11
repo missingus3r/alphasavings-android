@@ -191,7 +191,7 @@ fun AccountDialog(
                     Account.Kind.entries.forEachIndexed { i, k ->
                         SegmentedButton(selected = kind == k, onClick = { kind = k }, icon = {}, colors = segColors(),
                             shape = SegmentedButtonDefaults.itemShape(i, Account.Kind.entries.size)) {
-                            // Hasta dos renglones: "Caja de ahorro" no entra en un tercio del ancho (Bruno, 10/12).
+                            // Hasta dos renglones: "Caja de ahorro" no entra en un tercio del ancho (10/12).
                             Text(k.label, fontSize = 12.sp, maxLines = 2, lineHeight = 14.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                         }
                     }

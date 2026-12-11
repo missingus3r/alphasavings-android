@@ -407,7 +407,7 @@ private fun Content(
         else item(span = full, key = "legend") { KindLegend(accounts) }
         if (compact) {
             // Compacto: dos por fila, solo banco y saldo; se toca para ver el detalle. Cada banco va en
-            // su tarjeta, que se abre, aunque tenga una sola cuenta (pedido de Bruno, 10/12).
+            // su tarjeta, que se abre, aunque tenga una sola cuenta (pedido del dueño, 10/12).
             item(span = full) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     groups.forEach { g ->
@@ -534,7 +534,7 @@ private fun KindLegend(accounts: List<Account>) {
     val p = LocalPalette.current
     val kinds = Account.Kind.entries.filter { k -> accounts.any { it.kind == k } }
     if (kinds.size < 2) return
-    // FlowRow: con los cuatro tipos no entran en una línea y «Acciones» se partía en sílabas (Bruno, 10/12).
+    // FlowRow: con los cuatro tipos no entran en una línea y «Acciones» se partía en sílabas (10/12).
     androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(14.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(horizontal = 4.dp)) {
         kinds.forEach { k ->
