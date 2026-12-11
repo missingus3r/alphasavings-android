@@ -85,7 +85,7 @@ private val BANKS = listOf(
 )
 
 /** Acciones para elegir con un toque y su símbolo de Yahoo (null = sin precio en vivo); cualquier otra se escribe a mano. */
-private val STOCKS = listOf("Farmashop" to null, "S&P 500 (VOO)" to "VOO", "Apple" to "AAPL", "Nvidia" to "NVDA", "Microsoft" to "MSFT",
+private val STOCKS = listOf("Farmashop" to null, "Apple" to "AAPL", "Nvidia" to "NVDA", "Microsoft" to "MSFT",
     "Tesla" to "TSLA", "Amazon" to "AMZN", "Google" to "GOOGL", "Meta" to "META")
 
 /** Un símbolo de bolsa escrito a mano en mayúsculas (AMD, VOO, BRK-B): así la acción también tiene precio en vivo. */
@@ -142,11 +142,12 @@ fun AccountDialog(
     val stocks = kind == Account.Kind.STOCKS
     val parsed = holdings.map { h ->
         val inv = Calc.parseAmount(h.invested)?.takeIf { it >= 0 } ?: return@map null
-        if (h.ticker != null) {
+        val ticker = h.ticker?.trim()?.uppercase()?.takeIf { it.isNotEmpty() }
+        if (ticker != null) {
             // Con símbolo el valor lo pone el precio en vivo: solo se pide cuántas. Hasta el primer precio vale lo de antes (o lo invertido).
             val shares = Calc.parseAmount(h.shares)?.takeIf { it > 0 } ?: return@map null
-            val before = account?.holdings?.firstOrNull { it.ticker == h.ticker && it.shares == shares }?.value
-            Holding(h.name, inv, before ?: inv, h.ticker, shares)
+            val before = account?.holdings?.firstOrNull { it.ticker == ticker && it.shares == shares }?.value
+            Holding(h.name, inv, before ?: inv, ticker, shares)
         } else {
             val v = Calc.parseAmount(h.value)?.takeIf { it >= 0 } ?: return@map null
             Holding(h.name, inv, v)
@@ -208,7 +209,7 @@ fun AccountDialog(
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         OutlinedTextField(otherStock, { otherStock = it }, singleLine = true, modifier = Modifier.weight(1f),
-                            label = { Text("Otra acción (símbolo en mayúsculas, ej. VOO)") })
+                            label = { Text("Otra acción") })
                         TextButton(enabled = otherStock.isNotBlank() && holdings.none { it.name.equals(otherStock.trim(), ignoreCase = true) },
                             onClick = {
                                 val n = otherStock.trim()
@@ -219,9 +220,14 @@ fun AccountDialog(
                     }
                     holdings.forEachIndexed { i, h ->
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(h.name + (h.ticker?.let { " · $it" } ?: ""), fontWeight = FontWeight.Bold, fontSize = 14.sp, color = p.text)
+                            val live = !h.ticker.isNullOrBlank()
+                            Text(h.name, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = p.text)
+                            // El símbolo se puede poner o cambiar acá: con él la acción toma el precio en vivo (una cargada a mano pasa a «en vivo»).
+                            OutlinedTextField(h.ticker ?: "", { v -> holdings = holdings.toMutableList().also { it[i] = h.copy(ticker = v.trim().uppercase().ifEmpty { null }) } },
+                                singleLine = true, modifier = Modifier.fillMaxWidth(), label = { Text("Símbolo para el precio en vivo (ej. VOO, AAPL)") },
+                                placeholder = { Text("Vacío = se carga a mano") })
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                if (h.ticker != null) {
+                                if (live) {
                                     OutlinedTextField(h.shares, { v -> holdings = holdings.toMutableList().also { it[i] = h.copy(shares = v) } },
                                         singleLine = true, modifier = Modifier.weight(1f), label = { Text("Cantidad") },
                                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
@@ -229,7 +235,7 @@ fun AccountDialog(
                                 OutlinedTextField(h.invested, { v -> holdings = holdings.toMutableList().also { it[i] = h.copy(invested = v) } },
                                     singleLine = true, modifier = Modifier.weight(1f), label = { Text("Invertido") },
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
-                                if (h.ticker == null) {
+                                if (!live) {
                                     OutlinedTextField(h.value, { v -> holdings = holdings.toMutableList().also { it[i] = h.copy(value = v) } },
                                         singleLine = true, modifier = Modifier.weight(1f), label = { Text("Valor hoy") },
                                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
