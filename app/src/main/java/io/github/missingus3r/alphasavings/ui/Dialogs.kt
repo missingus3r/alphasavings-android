@@ -85,10 +85,10 @@ private val BANKS = listOf(
 )
 
 /** Acciones para elegir con un toque y su símbolo de Yahoo (null = sin precio en vivo); cualquier otra se escribe a mano. */
-private val STOCKS = listOf("Farmashop" to null, "Apple" to "AAPL", "Nvidia" to "NVDA", "Microsoft" to "MSFT",
+private val STOCKS = listOf("Farmashop" to null, "S&P 500 (VOO)" to "VOO", "Apple" to "AAPL", "Nvidia" to "NVDA", "Microsoft" to "MSFT",
     "Tesla" to "TSLA", "Amazon" to "AMZN", "Google" to "GOOGL", "Meta" to "META")
 
-/** Un símbolo de bolsa escrito a mano (AMD, BRK-B): así la acción también tiene precio en vivo. */
+/** Un símbolo de bolsa escrito a mano en mayúsculas (AMD, VOO, BRK-B): así la acción también tiene precio en vivo. */
 private val TICKER = Regex("^[A-Z][A-Z0-9.\\-]{0,7}$")
 
 /** Una acción mientras se edita: los montos como texto, tal cual se escriben. */
@@ -208,10 +208,11 @@ fun AccountDialog(
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         OutlinedTextField(otherStock, { otherStock = it }, singleLine = true, modifier = Modifier.weight(1f),
-                            label = { Text("Otra acción") })
+                            label = { Text("Otra acción (símbolo en mayúsculas, ej. VOO)") })
                         TextButton(enabled = otherStock.isNotBlank() && holdings.none { it.name.equals(otherStock.trim(), ignoreCase = true) },
                             onClick = {
                                 val n = otherStock.trim()
+                                // Solo en mayúsculas cuenta como símbolo: «Ford» o «Disney» en minúsculas son nombres, no FORD/DISNEY.
                                 holdings = holdings + HoldingDraft(n, "", "", n.takeIf { TICKER.matches(it) })
                                 otherStock = ""
                             }) { Text("Agregar") }
