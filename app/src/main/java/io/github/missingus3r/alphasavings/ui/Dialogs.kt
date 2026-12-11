@@ -57,6 +57,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -88,8 +90,8 @@ private val BANKS = listOf(
 private val STOCKS = listOf("Farmashop" to null, "Apple" to "AAPL", "Nvidia" to "NVDA", "Microsoft" to "MSFT",
     "Tesla" to "TSLA", "Amazon" to "AMZN", "Google" to "GOOGL", "Meta" to "META")
 
-/** Un símbolo de bolsa escrito a mano en mayúsculas (AMD, VOO, BRK-B): así la acción también tiene precio en vivo. */
-private val TICKER = Regex("^[A-Z][A-Z0-9.\\-]{0,7}$")
+/** Forma de un símbolo de bolsa (AMD, VOO, BRK-B), ya pasado a mayúsculas. Si tiene esta forma se pregunta a Yahoo si existe. */
+private val TICKER = Regex("^[A-Z0-9][A-Z0-9.\\-^=]{0,9}$")
 
 /** Una acción mientras se edita: los montos como texto, tal cual se escriben. */
 private data class HoldingDraft(val name: String, val invested: String, val value: String, val ticker: String? = null, val shares: String = "")
@@ -123,6 +125,8 @@ private fun CurrencyPicker(value: Currency, onChange: (Currency) -> Unit) {
 fun AccountDialog(
     account: Account?, onDismiss: () -> Unit,
     onSave: (bank: String, number: String, currency: Currency, kind: Account.Kind, rate: Double, start: String?, end: String?, compound: Boolean?, holdings: List<Holding>?) -> Unit,
+    /** Cotización de un símbolo (null si Yahoo no lo conoce o no hay red): valida las acciones antes de guardar. */
+    checkTicker: (suspend (String) -> io.github.missingus3r.alphasavings.data.StockQuote?)? = null,
 ) {
     val p = LocalPalette.current
     var bank by remember { mutableStateOf(account?.bank ?: "") }
@@ -139,6 +143,9 @@ fun AccountDialog(
         HoldingDraft(it.name, Calc.number(it.invested), Calc.number(it.value), it.ticker, it.shares?.let { s -> Calc.number(s) } ?: "")
     }) }
     var otherStock by remember { mutableStateOf("") }
+    var stockMsg by remember { mutableStateOf<String?>(null) }
+    var checking by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     val stocks = kind == Account.Kind.STOCKS
     val parsed = holdings.map { h ->
         val inv = Calc.parseAmount(h.invested)?.takeIf { it >= 0 } ?: return@map null
@@ -213,11 +220,20 @@ fun AccountDialog(
                         TextButton(enabled = otherStock.isNotBlank() && holdings.none { it.name.equals(otherStock.trim(), ignoreCase = true) },
                             onClick = {
                                 val n = otherStock.trim()
-                                // Solo en mayúsculas cuenta como símbolo: «Ford» o «Disney» en minúsculas son nombres, no FORD/DISNEY.
-                                holdings = holdings + HoldingDraft(n, "", "", n.takeIf { TICKER.matches(it) })
                                 otherStock = ""
-                            }) { Text("Agregar") }
+                                // Se pregunta a Yahoo si existe (sin importar mayúsculas): si existe, va con precio en vivo; si no, a mano.
+                                val t = n.uppercase().takeIf { TICKER.matches(it) }
+                                scope.launch {
+                                    checking = true
+                                    val q = t?.let { checkTicker?.invoke(it) }
+                                    checking = false
+                                    holdings = holdings + HoldingDraft(if (q != null) t!! else n, "", "", if (q != null) t else null)
+                                    stockMsg = if (q != null) "✓ $t" + (q.name?.let { " · $it" } ?: "") + " (cotiza ${Calc.number(q.price)} ${q.currency})"
+                                        else "No encontré «$n» en la bolsa: va con «Valor hoy» a mano."
+                                }
+                            }) { Text(if (checking) "Buscando…" else "Agregar") }
                     }
+                    stockMsg?.let { Text(it, color = if (it.startsWith("✓")) p.up else p.muted, fontSize = 12.sp) }
                     holdings.forEachIndexed { i, h ->
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             val live = !h.ticker.isNullOrBlank()
@@ -272,12 +288,21 @@ fun AccountDialog(
             }
         },
         confirmButton = {
-            TextButton(enabled = valid, onClick = {
-                onSave(bank.trim(), number.trim(), currency, kind, if (yields) rate ?: 0.0 else 0.0,
-                    if (yields) start else null, if (kind == Account.Kind.TERM) end else null,
-                    if (kind == Account.Kind.INVEST) compound else null,
-                    if (stocks) parsed.filterNotNull() else null)
-            }) { Text("Guardar") }
+            TextButton(enabled = valid && !checking, onClick = {
+                scope.launch {
+                    // Antes de guardar, cada símbolo tiene que existir en Yahoo (un símbolo mal escrito quedaría «en vivo» sin precio nunca).
+                    if (stocks && checkTicker != null) {
+                        checking = true
+                        val bad = parsed.filterNotNull().mapNotNull { it.ticker }.distinct().filter { checkTicker(it) == null }
+                        checking = false
+                        if (bad.isNotEmpty()) { stockMsg = "No encontré ${bad.joinToString()} en la bolsa: revisá el símbolo o borralo para cargarla a mano."; return@launch }
+                    }
+                    onSave(bank.trim(), number.trim(), currency, kind, if (yields) rate ?: 0.0 else 0.0,
+                        if (yields) start else null, if (kind == Account.Kind.TERM) end else null,
+                        if (kind == Account.Kind.INVEST) compound else null,
+                        if (stocks) parsed.filterNotNull() else null)
+                }
+            }) { Text(if (checking) "Verificando…" else "Guardar") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
     )

@@ -31,7 +31,7 @@ data class Symbol(val id: String, val name: String, val group: String, val perGr
 data class Quote(val price: Double, val changePct: Double?, val prevClose: Double? = null, val at: Long = System.currentTimeMillis())
 
 /** Precio de una acción para las cuentas de Acciones: el último, el cierre anterior (para la ganancia del día) y la moneda. */
-data class StockQuote(val price: Double, val prevClose: Double?, val currency: String)
+data class StockQuote(val price: Double, val prevClose: Double?, val currency: String, val name: String? = null)
 
 /**
  * Lo principal de AlphaMarkets, resumido: las mismas fuentes (Binance para cripto, el canal en vivo
@@ -145,7 +145,8 @@ class Markets {
             runCatching {
                 val body = get("https://query1.finance.yahoo.com/v8/finance/chart/" + java.net.URLEncoder.encode(t, "UTF-8") + "?interval=1d&range=1d")!!
                 val meta = json.parseToJsonElement(body).jsonObject["chart"]!!.jsonObject["result"]!!.jsonArray[0].jsonObject["meta"]!!.jsonObject
-                t to StockQuote(meta.num("regularMarketPrice")!!, meta.num("previousClose") ?: meta.num("chartPreviousClose"), meta.str("currency") ?: "USD")
+                t to StockQuote(meta.num("regularMarketPrice")!!, meta.num("previousClose") ?: meta.num("chartPreviousClose"),
+                    meta.str("currency") ?: "USD", meta.str("longName") ?: meta.str("shortName"))
             }.getOrNull()
         }.toMap()
     }

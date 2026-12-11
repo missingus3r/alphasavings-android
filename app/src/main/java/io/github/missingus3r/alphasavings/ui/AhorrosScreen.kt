@@ -255,7 +255,8 @@ fun AhorrosScreen(app: App, p: Palette, onTheme: (String) -> Unit) {
                 is Open.EditAccount -> AccountDialog(o.account, onDismiss = { open = null },
                     onSave = { bank, number, cur, kind, r, start, end, compound, holdings ->
                         app.store.saveAccount(o.account?.id, bank, number, cur, kind, r, start, end, compound, holdings); open = null
-                    })
+                    },
+                    checkTicker = { t -> app.markets.stockPrices(listOf(t))[t] })
                 is Open.Move -> MoveDialog(o.account, o.mode, Calc.balance(o.account.id, snap.movements), hasEmergency = emergencyPct > 0,
                     onDismiss = { open = null },
                     onSave = { amount, kind, note, fromEm -> app.store.addMovement(o.account.id, amount, kind, note, fromEm); open = null })
