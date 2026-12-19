@@ -118,6 +118,8 @@ data class Settings(
     override val id: String = "app",
     val emergencyPct: Double = 0.0,
     val floorPct: Double = 50.0,
+    /** Desde cuándo se ahorra ("AAAA-MM-DD"); lo pone el escritorio en Ajustes. Se guarda para no perderlo al reescribir. */
+    val savingsStart: String? = null,
     override val updatedAt: Long = 0,
     override val deleted: Boolean = false,
 ) : Synced
