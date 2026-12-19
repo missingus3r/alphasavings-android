@@ -210,6 +210,12 @@ class Store(private val file: File) {
     }
 
     /** Fondo de emergencia (% del total) y su piso (% del objetivo). Se sincroniza con Mongo. */
+    /** Fecha de inicio del ahorro ("AAAA-MM-DD"), o null para sacarla. La misma que se pone en el escritorio. */
+    fun saveSavingsStart(date: String?) = edit { s ->
+        val c = s.config.copy(savingsStart = date, updatedAt = now())
+        s.copy(settings = s.settings.filter { it.id != c.id } + c)
+    }
+
     fun saveSettings(emergencyPct: Double, floorPct: Double) = edit { s ->
         val c = s.config.copy(emergencyPct = emergencyPct, floorPct = floorPct, updatedAt = now())
         s.copy(settings = s.settings.filter { it.id != c.id } + c)

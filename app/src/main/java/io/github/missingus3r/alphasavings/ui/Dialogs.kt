@@ -506,6 +506,37 @@ fun DateField(label: String, value: String, allowPast: Boolean, onChange: (Strin
     }
 }
 
+/** Fecha de inicio del ahorro: calendario hasta hoy; «Quitar» la saca. Es la misma que se pone en el escritorio. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SavingsStartDialog(current: String?, today: LocalDate, onDismiss: () -> Unit, onSave: (String?) -> Unit) {
+    val initial = current?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: today
+    val state = rememberDatePickerState(
+        initialSelectedDateMillis = initial.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
+        selectableDates = object : SelectableDates {
+            override fun isSelectableDate(utcTimeMillis: Long) =
+                !Instant.ofEpochMilli(utcTimeMillis).atZone(ZoneOffset.UTC).toLocalDate().isAfter(today)
+            override fun isSelectableYear(year: Int) = year <= today.year
+        },
+    )
+    TrackModal()
+    DatePickerDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            TextButton(onClick = {
+                val picked = state.selectedDateMillis?.let { Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate().toString() }
+                if (picked != null && picked != current) onSave(picked) else onDismiss()
+            }) { Text("Listo") }
+        },
+        dismissButton = {
+            Row {
+                if (current != null) TextButton(onClick = { onSave(null) }) { Text("Quitar", color = LocalPalette.current.down) }
+                TextButton(onClick = onDismiss) { Text("Cancelar") }
+            }
+        },
+    ) { DatePicker(state, title = { Text("Ahorrando desde", modifier = Modifier.padding(start = 24.dp, top = 16.dp)) }) }
+}
+
 @Composable
 fun Confirm(text: String, onYes: () -> Unit, onNo: () -> Unit) {
     TrackModal()

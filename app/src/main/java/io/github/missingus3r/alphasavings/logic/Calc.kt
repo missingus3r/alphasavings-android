@@ -490,4 +490,22 @@ object Calc {
         val w = if (weeks == 0) "" else "$weeks ${if (weeks == 1) "semana" else "semanas"}"
         return listOf(m, w).filter { it.isNotEmpty() }.joinToString(" y ")
     }
+
+    /** Tiempo desde una fecha pasada: «3 meses y 2 semanas», «5 días», «hoy». Null sin fecha o si es futura. */
+    fun timeSince(from: String?, today: LocalDate): String? {
+        val d = from?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: return null
+        val days = ChronoUnit.DAYS.between(d, today)
+        return when { days < 0 -> null; days == 0L -> "hoy"; else -> timeLeft(days) }
+    }
+
+    /** «hace 3 meses y 2 semanas» o «hoy» (vacío sin fecha). */
+    fun agoLabel(from: String?, today: LocalDate): String =
+        when (val t = timeSince(from, today)) { null -> ""; "hoy" -> "hoy"; else -> "hace $t" }
+
+    /** Promedio ahorrado por mes desde `from` (total / meses). Null con menos de un mes o sin fecha. */
+    fun monthlyAverage(total: Double, from: String?, today: LocalDate): Double? {
+        val d = from?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: return null
+        val months = ChronoUnit.DAYS.between(d, today) / DAYS_PER_MONTH
+        return if (months >= 1) total / months else null
+    }
 }

@@ -107,6 +107,7 @@ sealed interface Open {
     data class Detail(val accountId: String) : Open
     data class EditMovement(val accountId: String, val movement: io.github.missingus3r.alphasavings.data.Movement) : Open
     data object Emergency : Open
+    data object SavingsStart : Open
     data object ReorderAccounts : Open
     data object ReorderGoals : Open
     data class Expired(val accountId: String) : Open
@@ -296,6 +297,8 @@ fun AhorrosScreen(app: App, p: Palette, onTheme: (String) -> Unit) {
                 Open.Emergency -> EmergencyDialog(emergencyPct, snap.config.floorPct, Calc.total(snap, Currency.UYU, rate.uyuPerUsd, today),
                     onDismiss = { open = null },
                     onSave = { pct, floor -> app.store.saveSettings(pct, floor); open = null })
+                Open.SavingsStart -> SavingsStartDialog(snap.config.savingsStart, today, onDismiss = { open = null },
+                    onSave = { app.store.saveSavingsStart(it); open = null })
                 Open.ReorderAccounts -> BankReorderSheet(sortedAccounts(snap), onDismiss = { open = null },
                     onDone = { app.store.reorderAccounts(it); open = null })
                 Open.ReorderGoals -> ReorderSheet("Prioridad de las metas",
@@ -360,7 +363,7 @@ private fun Content(
         verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier.fillMaxSize(),
     ) {
-        item(span = full) { TotalCard(snap, rate, rateAt, today, dayChange) }
+        item(span = full) { TotalCard(snap, rate, rateAt, today, dayChange) { open(Open.SavingsStart) } }
         item(span = full) { EmergencyCard(snap, rate, today, emergencyPct, emergencyFolded, onFoldEmergency) { open(Open.Emergency) } }
 
         item(span = full) {
@@ -579,7 +582,7 @@ private fun Hint(text: String) {
 }
 
 @Composable
-private fun TotalCard(snap: Snapshot, rate: Double, rateAt: Long, today: LocalDate, dayChange: Calc.DayChange? = null) {
+private fun TotalCard(snap: Snapshot, rate: Double, rateAt: Long, today: LocalDate, dayChange: Calc.DayChange? = null, onStart: () -> Unit) {
     val p = LocalPalette.current
     val on = p.onAccent
     val live = snap.accounts.filter { !it.deleted }
@@ -617,9 +620,20 @@ private fun TotalCard(snap: Snapshot, rate: Double, rateAt: Long, today: LocalDa
                 StatPill("En pesos", secretMoney(inUyu, Currency.UYU), on, Modifier.weight(1f))
                 StatPill("En dólares", secretMoney(inUsd, Currency.USD), on, Modifier.weight(1f))
             }
+            // Con fecha de inicio (Ajustes del escritorio o tocando la línea de abajo): promedio por mes.
+            val start = snap.config.savingsStart
+            Calc.monthlyAverage(totalUyu, start, today)?.let { avg ->
+                Spacer(Modifier.height(8.dp))
+                StatPill("Promedio por mes", secretMoney(avg, Currency.UYU), on, Modifier.fillMaxWidth())
+            }
             Spacer(Modifier.height(10.dp))
             val when_ = if (rateAt == 0L) "aproximado" else hhmmDate(rateAt)
             Text("Dólar ${Calc.money(rate, Currency.UYU)} · $when_", color = on.copy(alpha = 0.7f), fontSize = 12.sp)
+            // Desde cuándo se ahorra; se toca para cambiarla.
+            val since = start?.let { runCatching { LocalDate.parse(it).format(DATE) }.getOrNull() }
+            Text(if (since != null) "Ahorrando desde el $since, ${Calc.agoLabel(start, today)}" else "¿Desde cuándo ahorrás? Tocá para ponerlo",
+                color = on.copy(alpha = 0.85f), fontSize = 13.sp, textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline,
+                modifier = Modifier.padding(top = 6.dp).clip(RoundedCornerShape(6.dp)).clickable(onClick = onStart).padding(vertical = 4.dp))
         }
     }
 }

@@ -431,4 +431,24 @@ class CalcTest {
         assertFalse(Calc.canEditMovement(mov("1", "a", 1.0, 1).copy(transferId = "x"), a))
         assertFalse(Calc.canEditMovement(mov("1", "a", 1.0, 1), a.copy(closedAt = 5)))
     }
+
+    // ---- Inicio del ahorro (mismos casos que calc.test.ts del escritorio)
+
+    @Test fun timeSinceCountsUpToToday() {
+        val hoy = LocalDate.parse("2026-12-19")
+        assertEquals("hoy", Calc.timeSince("2026-12-19", hoy))
+        assertEquals("5 días", Calc.timeSince("2026-12-14", hoy))
+        assertEquals("6 meses y 4 semanas", Calc.timeSince("2026-05-21", hoy))
+        assertNull(Calc.timeSince("2026-12-20", hoy))
+        assertNull(Calc.timeSince("", hoy))
+        assertNull(Calc.timeSince(null, hoy))
+        assertEquals("hace 5 días", Calc.agoLabel("2026-12-14", hoy))
+    }
+
+    @Test fun monthlyAverageNeedsAMonth() {
+        val hoy = LocalDate.parse("2026-12-19")
+        assertNull(Calc.monthlyAverage(1000.0, "2026-12-10", hoy))
+        assertNull(Calc.monthlyAverage(1000.0, null, hoy))
+        assertEquals(6000.0 / (183 / Calc.DAYS_PER_MONTH), Calc.monthlyAverage(6000.0, "2026-06-19", hoy)!!, 1e-6)
+    }
 }
