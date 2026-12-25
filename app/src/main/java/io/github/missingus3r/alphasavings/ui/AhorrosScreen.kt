@@ -702,6 +702,7 @@ private fun GoalCard(s: io.github.missingus3r.alphasavings.logic.GoalStatus, acc
             }
             Text(both(g.target), fontSize = 14.sp)
             g.percent?.let { Text("Recibe el ${Calc.number(it)} % de los ahorros", color = p.accentText, fontSize = 13.sp) }
+            if (s.filling) Text("⏳ Se está llenando ahora (reparto secuencial)", color = p.accentText, fontSize = 13.sp)
             Text("Para el $deadline · ${Calc.timeLeft(s.daysLeft)}" + (account?.let { " · solo ${it.bank}" } ?: ""),
                 color = if (s.overdue) p.down else p.muted, fontSize = 13.sp)
             if (g.note.isNotBlank()) Text(g.note, color = p.muted, fontSize = 13.sp, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,

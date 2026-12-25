@@ -25,6 +25,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import io.github.missingus3r.alphasavings.logic.Calc
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -73,6 +74,36 @@ fun SettingsScreen(app: App, p: Palette, pad: PaddingValues, onTheme: (String) -
         Column(Modifier.widthIn(max = 640.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Tema", fontSize = 20.sp, fontWeight = FontWeight.Bold)
             FlatCard { ThemeGrid(p.key, onTheme) }
+
+            Text("Reparto entre metas", fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
+            FlatCard {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val snapNow by app.store.snap.collectAsState()
+                    val mode = snapNow.config.goalSplit
+                    Text("Cómo se usa el saldo disponible (lo que queda después del fondo de emergencia) para las metas",
+                        color = p.muted, fontSize = 13.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(Calc.SPLIT_NONE to "Sin reparto", Calc.SPLIT_SEQUENTIAL to "Secuencial", Calc.SPLIT_PERCENT to "Por %").forEach { (key, label) ->
+                            val sel = mode == key
+                            Text(label, fontSize = 14.sp, color = if (sel) p.onAccent else p.text,
+                                modifier = Modifier.clip(RoundedCornerShape(8.dp))
+                                    .background(if (sel) p.accent else p.muted.copy(alpha = 0.15f))
+                                    .clickable { if (!sel) app.store.saveGoalSplit(key) }
+                                    .padding(horizontal = 12.dp, vertical = 8.dp))
+                        }
+                    }
+                    val help = when (mode) {
+                        Calc.SPLIT_SEQUENTIAL -> "El saldo llena la meta #1 hasta su objetivo y lo que sobra pasa a la #2, y así. El orden es el de la lista (se cambia arrastrando)."
+                        Calc.SPLIT_PERCENT -> "Cada meta recibe el % que le pongas. Las que no tienen % se reparten en partes iguales lo que falta para llegar a 100."
+                        else -> "Cada meta sin % cuenta el saldo entero (de su cuenta o de todas), como antes."
+                    }
+                    Text(help, color = p.muted, fontSize = 12.sp)
+                    if (mode == Calc.SPLIT_PERCENT) {
+                        val sum = Calc.assignedPercent(snapNow.goals)
+                        if (sum > 100.0001) Text("Los % de las metas suman ${Calc.number(sum)} %: pasan de 100.", color = p.down, fontSize = 12.sp)
+                    }
+                }
+            }
 
             Text("Acciones en vivo", fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
             FlatCard {

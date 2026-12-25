@@ -29,6 +29,8 @@ data class GoalStatus(
     val perWeek: Double,
     val reached: Boolean,
     val overdue: Boolean,
+    /** En el reparto secuencial: es la meta que se está llenando ahora (la primera sin cumplir). */
+    val filling: Boolean = false,
 )
 
 /** Lo que rinde un plazo fijo o una inversión al día de hoy. */
@@ -291,9 +293,53 @@ object Calc {
     /** Resultado del reparto: el fondo, lo de cada meta (en pesos) y cómo se repartió cada ingreso. */
     data class Allocation(val fund: Double, val goals: Map<String, Double>, val splits: Map<String, Split>)
 
-    /** Metas que entran en el reparto: las que tienen un % de los ahorros asignado. */
-    private fun pooled(snap: Snapshot) = snap.goals.filter { !it.deleted && it.percent != null }
+    /** Modos de reparto del saldo entre metas (Ajustes, `Settings.goalSplit`). */
+    const val SPLIT_NONE = "NONE"
+    const val SPLIT_SEQUENTIAL = "SEQUENTIAL"
+    const val SPLIT_PERCENT = "PERCENT"
+
+    private fun byPriority(goals: List<Goal>) = goals.filter { !it.deleted }
         .sortedWith(compareBy({ it.order ?: Int.MAX_VALUE }, { it.deadline }))
+
+    /**
+     * Metas que entran en el reparto por porcentaje: con el modo "PERCENT", todas; con "NONE", las que
+     * tienen un % asignado; con "SEQUENTIAL", ninguna (ese modo reparte aparte, en [sequential]).
+     */
+    private fun pooled(snap: Snapshot) = when (snap.config.goalSplit) {
+        SPLIT_PERCENT -> byPriority(snap.goals)
+        SPLIT_SEQUENTIAL -> emptyList()
+        else -> byPriority(snap.goals.filter { it.percent != null })
+    }
+
+    /**
+     * Peso de cada meta en el reparto por porcentaje. Las que tienen % usan el suyo; las que no, se
+     * reparten en partes iguales lo que falta para 100. Si nada suma, todas por igual.
+     */
+    internal fun weights(goals: List<Goal>): List<Double> {
+        val assigned = goals.sumOf { it.percent ?: 0.0 }
+        val without = goals.count { it.percent == null }
+        val share = if (without > 0) max(0.0, 100.0 - assigned) / without else 0.0
+        val w = goals.map { it.percent ?: share }
+        return if (w.sum() <= 0) List(goals.size) { 1.0 } else w
+    }
+
+    /**
+     * Reparto secuencial: lo disponible (el total menos el fondo de emergencia) llena las metas por
+     * prioridad, cada una hasta su objetivo, y lo que sobra pasa a la siguiente. En pesos.
+     * Devuelve lo de cada meta y cuál se está llenando (la primera que no llegó; null si todas llegaron).
+     */
+    fun sequential(snap: Snapshot, rate: Double, today: LocalDate, emergencyPct: Double): Pair<Map<String, Double>, String?> {
+        var r = max(0.0, available(snap, Currency.UYU, rate, today, emergencyPct))
+        val out = mutableMapOf<String, Double>()
+        var filling: String? = null
+        for (goal in byPriority(snap.goals)) {
+            val tgt = max(0.0, convert(goal.target, goal.currency, Currency.UYU, rate))
+            val x = minOf(r, tgt)
+            out[goal.id] = x; r -= x
+            if (filling == null && x < tgt - 0.005) filling = goal.id
+        }
+        return out to filling
+    }
 
     /**
      * Reparto inteligente, recorriendo la historia en orden. Cada ingreso:
@@ -320,7 +366,7 @@ object Calc {
         val given = mutableMapOf<String, Double>()   // cuota ya cubierta este mes, por meta
         var month = ""
         val splits = mutableMapOf<String, Split>()
-        val weights = goals.map { it.percent ?: 0.0 }.let { w -> if (w.sum() <= 0) List(goals.size) { 1.0 } else w }
+        val weights = weights(goals)
         val wSum = weights.sum()
 
         fun takeProportional(x: Double) {
@@ -427,8 +473,18 @@ object Calc {
         // Con porcentaje: la parte de los ahorros disponibles que le toca. Sin porcentaje: como antes,
         // todo lo de su cuenta (o de todas).
         // Con %: lo que le tocó en el reparto. Sin %: todo lo de su cuenta (o de todas), como antes.
-        val saved = if (g.percent != null) convert(allocate(snap, rate, emergencyPct, today = today).goals[g.id] ?: 0.0, Currency.UYU, g.currency, rate)
-            else total(snap, g.currency, rate, today, g.accountId)
+        // Con reparto secuencial: lo que le tocó en el orden de prioridad.
+        val mode = snap.config.goalSplit
+        var filling = false
+        val saved = when {
+            mode == SPLIT_SEQUENTIAL -> sequential(snap, rate, today, emergencyPct).let { (m, f) ->
+                filling = f == g.id
+                convert(m[g.id] ?: 0.0, Currency.UYU, g.currency, rate)
+            }
+            mode == SPLIT_PERCENT || g.percent != null ->
+                convert(allocate(snap, rate, emergencyPct, today = today).goals[g.id] ?: 0.0, Currency.UYU, g.currency, rate)
+            else -> total(snap, g.currency, rate, today, g.accountId)
+        }
         val remaining = max(0.0, g.target - saved)
         val deadline = runCatching { LocalDate.parse(g.deadline) }.getOrDefault(today)
         val days = ChronoUnit.DAYS.between(today, deadline)
@@ -444,6 +500,7 @@ object Calc {
             perWeek = remaining / weeks,
             reached = remaining <= 0.0,
             overdue = days < 0 && remaining > 0.0,
+            filling = filling,
         )
     }
 

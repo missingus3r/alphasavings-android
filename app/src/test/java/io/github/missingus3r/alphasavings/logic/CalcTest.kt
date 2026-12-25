@@ -11,6 +11,7 @@ import io.github.missingus3r.alphasavings.data.Goal
 import io.github.missingus3r.alphasavings.data.Holding
 import io.github.missingus3r.alphasavings.data.StockQuote
 import io.github.missingus3r.alphasavings.data.Movement
+import io.github.missingus3r.alphasavings.data.Settings
 import io.github.missingus3r.alphasavings.data.Snapshot
 import java.time.LocalDate
 
@@ -232,6 +233,57 @@ class CalcTest {
         assertEquals(200.0, Calc.emergency(snap, Currency.UYU, 40.0, today, 20.0), 1e-6)
         assertEquals(800.0, Calc.goal(snap.goals[0], snap, 40.0, today, 20.0).saved, 1e-6)
         assertEquals(25.0, Calc.assignedPercent(snap.goals), 1e-9)
+    }
+
+    // ---- Reparto del saldo entre metas (Ajustes → "Reparto entre metas")
+    private fun split(mode: String, vararg gs: Goal) = Snapshot(
+        accounts = listOf(Account("a", "B", "1", Currency.UYU, 0, 0)),
+        movements = listOf(Movement("1", "a", 1000.0, Movement.Kind.IN, 1, updatedAt = 1)),
+        goals = gs.toList(),
+        settings = listOf(Settings(goalSplit = mode)),
+    )
+    private fun g(id: String, target: Double, order: Int, percent: Double? = null) =
+        Goal(id, id, target, Currency.UYU, "2030-01-01", null, 0, 0, order = order, percent = percent)
+
+    @Test fun withoutSplitEveryGoalSeesTheWholeBalance() {
+        val s = split(Calc.SPLIT_NONE, g("a", 600.0, 1), g("b", 300.0, 2))
+        val t = LocalDate.parse("2026-12-24")
+        assertEquals(1000.0, Calc.goal(s.goals[0], s, 40.0, t).saved, 1e-6)
+        assertEquals(1000.0, Calc.goal(s.goals[1], s, 40.0, t).saved, 1e-6)
+    }
+
+    @Test fun sequentialFillsByPriorityAndPassesTheRest() {
+        val s = split(Calc.SPLIT_SEQUENTIAL, g("a", 600.0, 1), g("b", 300.0, 2), g("c", 500.0, 3))
+        val t = LocalDate.parse("2026-12-24")
+        val a = Calc.goal(s.goals[0], s, 40.0, t); val b = Calc.goal(s.goals[1], s, 40.0, t); val c = Calc.goal(s.goals[2], s, 40.0, t)
+        assertEquals(600.0, a.saved, 1e-6); assertTrue(a.reached); assertFalse(a.filling)
+        assertEquals(300.0, b.saved, 1e-6); assertTrue(b.reached)
+        assertEquals(100.0, c.saved, 1e-6); assertTrue(c.filling)     // lo que sobra: 1000 - 600 - 300
+        assertFalse(c.reached)
+    }
+
+    @Test fun sequentialRespectsTheEmergencyFund() {
+        val s = split(Calc.SPLIT_SEQUENTIAL, g("a", 2000.0, 1), g("b", 300.0, 2))
+        val t = LocalDate.parse("2026-12-24")
+        // 20 % de fondo: quedan 800 disponibles y todos van a la #1, que todavía no llega.
+        assertEquals(800.0, Calc.goal(s.goals[0], s, 40.0, t, 20.0).saved, 1e-6)
+        assertEquals(0.0, Calc.goal(s.goals[1], s, 40.0, t, 20.0).saved, 1e-6)
+    }
+
+    @Test fun percentSplitsByEachGoalsShare() {
+        val s = split(Calc.SPLIT_PERCENT, g("a", 5000.0, 1, 60.0), g("b", 5000.0, 2, 40.0))
+        val t = LocalDate.parse("2026-12-24")
+        val a = Calc.goal(s.goals[0], s, 40.0, t).saved; val b = Calc.goal(s.goals[1], s, 40.0, t).saved
+        // Es el reparto inteligente de siempre (cuota del mes por prioridad y el resto según el %): todo
+        // el saldo queda repartido y la de mayor % recibe más.
+        assertEquals(1000.0, a + b, 1e-6)
+        assertTrue(a > b)
+    }
+
+    @Test fun percentGoalsWithoutShareSplitTheRest() {
+        val w = Calc.weights(listOf(g("a", 1.0, 1, 50.0), g("b", 1.0, 2), g("c", 1.0, 3)))
+        assertEquals(listOf(50.0, 25.0, 25.0), w)
+        assertEquals(listOf(1.0, 1.0), Calc.weights(listOf(g("a", 1.0, 1, 0.0), g("b", 1.0, 2, 0.0))))
     }
 
     private fun em(vararg ms: Movement) = Snapshot(

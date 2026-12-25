@@ -120,6 +120,12 @@ data class Settings(
     val floorPct: Double = 50.0,
     /** Desde cuándo se ahorra ("AAAA-MM-DD"); lo pone el escritorio en Ajustes. Se guarda para no perderlo al reescribir. */
     val savingsStart: String? = null,
+    /**
+     * Cómo se reparte el saldo disponible entre las metas: "NONE" (cada meta sin % ve todo, como antes),
+     * "SEQUENTIAL" (llena la #1, lo que sobra pasa a la #2…) o "PERCENT" (cada meta su %; las que no
+     * tienen se reparten lo que queda). El mismo campo que usa el escritorio.
+     */
+    val goalSplit: String = "NONE",
     override val updatedAt: Long = 0,
     override val deleted: Boolean = false,
 ) : Synced

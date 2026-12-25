@@ -216,6 +216,12 @@ class Store(private val file: File) {
         s.copy(settings = s.settings.filter { it.id != c.id } + c)
     }
 
+    /** Modo de reparto del saldo entre metas ("NONE", "SEQUENTIAL" o "PERCENT"). Se sincroniza con Mongo. */
+    fun saveGoalSplit(mode: String) = edit { s ->
+        val c = s.config.copy(goalSplit = mode, updatedAt = now())
+        s.copy(settings = s.settings.filter { it.id != c.id } + c)
+    }
+
     fun saveSettings(emergencyPct: Double, floorPct: Double) = edit { s ->
         val c = s.config.copy(emergencyPct = emergencyPct, floorPct = floorPct, updatedAt = now())
         s.copy(settings = s.settings.filter { it.id != c.id } + c)
