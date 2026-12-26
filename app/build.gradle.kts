@@ -32,6 +32,8 @@ android {
         // `-PnoMongo` compila sin URI (capturas con datos de ejemplo, sin tocar ninguna base).
         val uri = if (project.hasProperty("noMongo")) "" else localProps.getProperty("MONGO_URI", "")
         buildConfigField("String", "MONGO_URI", quoted(uri))
+        // Quién compiló el APK: lo completa el script de build de cada agente (APP_BUILT_BY=Friday).
+        buildConfigField("String", "BUILT_BY", quoted(System.getenv("APP_BUILT_BY") ?: ""))
     }
 
     buildFeatures {
