@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Lo único que se comparte con otras apps: los archivos de Documentos, y de a uno al abrirlos. -->
+<paths>
+    <cache-path name="documentos" path="documentos/" />
+</paths>

@@ -306,7 +306,7 @@ private fun Hero(t: Totals, month: String, now: String, rate: Double, goTo: (Str
 }
 
 @Composable
-private fun Pill(label: String, value: String, on: Color, modifier: Modifier) {
+internal fun Pill(label: String, value: String, on: Color, modifier: Modifier) {
     Column(modifier.clip(RoundedCornerShape(14.dp)).background(on.copy(alpha = 0.12f)).padding(horizontal = 12.dp, vertical = 8.dp)) {
         Text(label, color = on.copy(alpha = 0.75f), fontSize = 12.sp)
         Text(value, color = on, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -360,7 +360,7 @@ private fun Facts(
 }
 
 @Composable
-private fun Fact(label: String, value: String, color: Color) {
+internal fun Fact(label: String, value: String, color: Color) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(label, color = LocalPalette.current.muted, fontSize = 14.sp, modifier = Modifier.weight(1f))
         Text(value, color = color, fontSize = 15.sp, fontWeight = FontWeight.Bold)
@@ -368,13 +368,13 @@ private fun Fact(label: String, value: String, color: Color) {
 }
 
 @Composable
-private fun Swatch(c: Color, size: Dp = 10.dp) {
+internal fun Swatch(c: Color, size: Dp = 10.dp) {
     Box(Modifier.size(size).clip(RoundedCornerShape(3.dp)).background(c))
 }
 
 /** Encabezado de sección: el título (y la flecha) pliega y despliega; a la derecha, los botones. */
 @Composable
-private fun GHeader(title: String, folded: Boolean, onFold: () -> Unit, note: String? = null, actions: @Composable RowScope.() -> Unit = {}) {
+internal fun GHeader(title: String, folded: Boolean, onFold: () -> Unit, note: String? = null, actions: @Composable RowScope.() -> Unit = {}) {
     val p = LocalPalette.current
     Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).clickable(onClick = onFold)) {
@@ -390,13 +390,13 @@ private fun GHeader(title: String, folded: Boolean, onFold: () -> Unit, note: St
 }
 
 @Composable
-private fun Hint(text: String) {
+internal fun Hint(text: String) {
     Text(text, color = LocalPalette.current.muted, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 4.dp))
 }
 
 /** Tarjeta plana con una raya del color del tipo a la izquierda. */
 @Composable
-private fun GCard(stripe: Color? = null, dim: Boolean = false, onClick: (() -> Unit)? = null, content: @Composable () -> Unit) {
+internal fun GCard(stripe: Color? = null, dim: Boolean = false, onClick: (() -> Unit)? = null, content: @Composable () -> Unit) {
     val p = LocalPalette.current
     Surface(
         color = p.card, shape = RoundedCornerShape(16.dp),
@@ -600,7 +600,7 @@ private fun Metrics(
 }
 
 @Composable
-private fun Stat(label: String, value: String, sub: String, modifier: Modifier) {
+internal fun Stat(label: String, value: String, sub: String, modifier: Modifier) {
     val p = LocalPalette.current
     Column(modifier.clip(RoundedCornerShape(12.dp)).background(p.muted.copy(alpha = 0.1f)).padding(10.dp)) {
         Text(label, color = p.muted, fontSize = 12.sp, maxLines = 2)
@@ -657,7 +657,7 @@ private fun YearChart(rows: List<MonthRow>, month: String, now: String, rate: Do
 }
 
 @Composable
-private fun ShareList(title: String, items: List<Share>, color: ((String) -> Color)? = null, noCount: Boolean = false) {
+internal fun ShareList(title: String, items: List<Share>, color: ((String) -> Color)? = null, noCount: Boolean = false) {
     val p = LocalPalette.current
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(title, fontWeight = FontWeight.Bold, fontSize = 15.sp)

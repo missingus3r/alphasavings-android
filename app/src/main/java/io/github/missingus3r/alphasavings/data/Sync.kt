@@ -3,10 +3,12 @@ package io.github.missingus3r.alphasavings.data
 import com.mongodb.client.model.Filters
 import com.mongodb.client.model.ReplaceOneModel
 import com.mongodb.client.model.ReplaceOptions
+import com.mongodb.kotlin.client.coroutine.MongoDatabase
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -30,8 +32,11 @@ sealed interface SyncState {
  * `metas`, `ajustes` y las de gastos: `gastos`, `gastos_pagos` y `gastos_listas`; un documento por cosa
  * con `_id` = id). Baja todo, mezcla quedándose con lo más
  * nuevo y sube lo que el teléfono tenía más nuevo. Son pocos datos: bajar todo es lo simple.
+ *
+ * Documentos y métricas (`documentos`, `metricas`) van aparte: se copian en un solo sentido, solo si cambiaron,
+ * y nunca se suben.
  */
-class Sync(private val store: Store, private val gw: MongoGateway) {
+class Sync(private val store: Store, private val gw: MongoGateway, private val docs: DocsStore) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val lock = Mutex()
 
@@ -70,6 +75,8 @@ class Sync(private val store: Store, private val gw: MongoGateway) {
                 expenses.push(Merge.toPush(merged.expenses, remote.expenses).filter { it.id !in unreadable })
                 payments.push(Merge.toPush(merged.payments, remote.payments).filter { it.id !in unreadable })
                 lists.push(Merge.toPush(merged.expenseLists, remote.expenseLists).filter { it.id !in unreadable })
+                // Al final: si fallan, lo propio ya quedó arriba.
+                mirrorDocs(db)
                 _state.value = SyncState.Ok(System.currentTimeMillis())
             } catch (e: CancellationException) {
                 _state.value = SyncState.Idle
@@ -86,6 +93,25 @@ class Sync(private val store: Store, private val gw: MongoGateway) {
                 )
             }
         }
+    }
+
+    /** Baja documentos y métricas si cambió su huella (la sync corre cada 2 minutos: casi siempre no hay nada). */
+    private suspend fun mirrorDocs(db: MongoDatabase) {
+        val old = docs.copy.value
+        val d = pull(db, "documentos", old.documentsPrint, DocsStore::readDoc)
+        val m = pull(db, "metricas", old.metricsPrint, DocsStore::readMetric)
+        if (d == null && m == null) return
+        docs.replace(old.copy(
+            documents = d?.second ?: old.documents, documentsPrint = d?.first ?: old.documentsPrint,
+            metrics = m?.second ?: old.metrics, metricsPrint = m?.first ?: old.metricsPrint,
+        ))
+    }
+
+    /** null = igual que la última vez. La huella se toma antes de bajar: si cambia en el medio, la próxima lo ve. */
+    private suspend fun <T : Any> pull(db: MongoDatabase, name: String, seen: Fingerprint, read: (Document) -> T?): Pair<Fingerprint, List<T>>? {
+        val c = db.getCollection<Document>(name)
+        val now = Fingerprint.of(c.aggregate<Document>(Fingerprint.pipeline).firstOrNull())
+        return if (now == seen) null else now to c.find().toList().mapNotNull(read)
     }
 
     private inner class Coll<T : Synced>(

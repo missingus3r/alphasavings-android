@@ -4,6 +4,7 @@ import com.mongodb.ConnectionString
 import com.mongodb.MongoClientSettings
 import com.mongodb.MongoSecurityException
 import com.mongodb.MongoTimeoutException
+import com.mongodb.client.model.Filters
 import com.mongodb.connection.TransportSettings
 import com.mongodb.kotlin.client.coroutine.MongoClient
 import io.netty.handler.ssl.SslContextBuilder
@@ -18,9 +19,11 @@ import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.bson.Document
+import org.bson.types.Binary
 
 import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
@@ -104,6 +107,22 @@ class MongoGateway(
                 else failure() ?: msg,
             ))
         }
+    }
+
+    /** El contenido de un archivo de Documentos (`_id` = sha256). Se pide de a uno: la colección entera pesa mucho. */
+    suspend fun documentFile(id: String): ByteArray {
+        failedAt = 0   // lo pidió el usuario: probar aunque haya fallado hace poco
+        val db = db() ?: throw IllegalStateException(failure() ?: "sin conexión")
+        val d = try {
+            db.getCollection<Document>("documentos_archivos").find(Filters.eq("_id", id)).firstOrNull()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            noteFailure(e)
+            throw IllegalStateException(describe(classify(e), e), e)
+        }
+        checkNotNull(d) { "el archivo no está en la base" }
+        return checkNotNull(d["data"] as? Binary) { "el archivo está mal guardado en la base" }.data
     }
 
     private fun recentlyFailed() = failedAt > 0 && System.currentTimeMillis() - failedAt < retryAfterMs

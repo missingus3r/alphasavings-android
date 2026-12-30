@@ -12,6 +12,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import io.github.missingus3r.alphasavings.data.DocFiles
+import io.github.missingus3r.alphasavings.data.DocsStore
 import io.github.missingus3r.alphasavings.data.Markets
 import io.github.missingus3r.alphasavings.data.MongoGateway
 import io.github.missingus3r.alphasavings.data.Rates
@@ -29,7 +31,10 @@ class App : Application() {
     val store by lazy { Store(File(filesDir, "ahorros.json")) }
     /** La URI guardada en Ajustes gana; si no hay, la que vino al compilar (local.properties). */
     val gateway by lazy { MongoGateway(prefs.getString("mongoUri", null) ?: BuildConfig.MONGO_URI) }
-    val sync by lazy { Sync(store, gateway) }
+    /** Copia de solo lectura de Documentos: fuera de la copia de seguridad (se vuelve a bajar sola). */
+    val docs by lazy { DocsStore(File(noBackupFilesDir, "documentos.json")) }
+    val docFiles by lazy { DocFiles(File(cacheDir, "documentos"), gateway::documentFile) }
+    val sync by lazy { Sync(store, gateway, docs) }
     val rates by lazy { Rates(prefs) }
     val markets by lazy { Markets() }
 

@@ -113,7 +113,7 @@ sealed interface Open {
     data class Expired(val accountId: String) : Open
 }
 
-enum class Tab(val label: String) { SAVINGS("Ahorros"), EXPENSES("Gastos"), MARKETS("Mercados"), SETTINGS("Ajustes") }
+enum class Tab(val label: String) { SAVINGS("Ahorros"), EXPENSES("Gastos"), DOCUMENTS("Documentos"), MARKETS("Mercados"), SETTINGS("Ajustes") }
 
 enum class MoveMode(val label: String) { IN("Ingresar"), OUT("Sacar"), SET("Corregir") }
 
@@ -204,12 +204,13 @@ fun AhorrosScreen(app: App, p: Palette, onTheme: (String) -> Unit) {
                             }
                         },
                         actions = {
-                            // El ojito vale para Ahorros y Gastos (es uno solo).
-                            if (tab == Tab.SAVINGS || tab == Tab.EXPENSES) IconButton(onClick = {
+                            // El ojito vale para Ahorros, Gastos y Documentos (es uno solo).
+                            val own = tab == Tab.SAVINGS || tab == Tab.EXPENSES || tab == Tab.DOCUMENTS
+                            if (own) IconButton(onClick = {
                                 Privacy.hidden = !Privacy.hidden
                                 app.prefs.edit().putBoolean("hideAmounts", Privacy.hidden).apply()
                             }) { Icon(if (Privacy.hidden) EyeOffIcon else EyeIcon, if (Privacy.hidden) "Mostrar montos" else "Ocultar montos") }
-                            if (tab == Tab.SAVINGS || tab == Tab.EXPENSES) IconButton(onClick = {
+                            if (own) IconButton(onClick = {
                                 scope.launch { app.rates.refresh(force = true) }
                                 scope.launch { app.sync.run() }
                             }) { Icon(Icons.Default.Refresh, "Sincronizar") }
@@ -222,7 +223,9 @@ fun AhorrosScreen(app: App, p: Palette, onTheme: (String) -> Unit) {
                         Tab.entries.forEach { t ->
                             NavigationBarItem(
                                 selected = tab == t, onClick = { tab = t },
-                                icon = { Icon(t.icon(), null) }, label = { Text(t.label) },
+                                icon = { Icon(t.icon(), null) },
+                                // Son cinco: con la letra de siempre «Documentos» no entra en un renglón.
+                                label = { Text(t.label, fontSize = 11.sp, letterSpacing = 0.sp, maxLines = 1, softWrap = false) },
                                 colors = NavigationBarItemDefaults.colors(
                                     selectedIconColor = p.onAccent, indicatorColor = p.accent, selectedTextColor = p.accentText,
                                     unselectedIconColor = p.muted, unselectedTextColor = p.muted,
@@ -246,6 +249,7 @@ fun AhorrosScreen(app: App, p: Palette, onTheme: (String) -> Unit) {
                         onToggleClosed = { closedOpen = !closedOpen; app.prefs.edit().putBoolean("closedOpen", closedOpen).apply() },
                         pad = pad) { open = it }
                     Tab.EXPENSES -> GastosScreen(app, snap, rate.uyuPerUsd, rate.at, today, pad)
+                    Tab.DOCUMENTS -> DocumentosScreen(app, rate.uyuPerUsd, pad)
                     Tab.MARKETS -> MarketsScreen(app, rate, pad)
                     Tab.SETTINGS -> SettingsScreen(app, p, pad, onTheme)
                 }
@@ -577,11 +581,6 @@ private val GridIcon = svgIcon("Compacto", "M3,3v8h8V3H3zM9,9H5V5h4V9zM3,13v8h8v
 private val ListIcon = svgIcon("Expandir", "M3,13h2v-2H3v2zM3,17h2v-2H3v2zM3,9h2V7H3v2zM7,13h14v-2H7v2zM7,17h14v-2H7v2zM7,7v2h14V7H7z")
 
 @Composable
-private fun Hint(text: String) {
-    Text(text, color = LocalPalette.current.muted, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 4.dp))
-}
-
-@Composable
 private fun TotalCard(snap: Snapshot, rate: Double, rateAt: Long, today: LocalDate, dayChange: Calc.DayChange? = null, onStart: () -> Unit) {
     val p = LocalPalette.current
     val on = p.onAccent
@@ -885,6 +884,7 @@ fun copy(ctx: Context, text: String) {
 fun Tab.icon(): androidx.compose.ui.graphics.vector.ImageVector = when (this) {
     Tab.SAVINGS -> SavingsIcon
     Tab.EXPENSES -> ReceiptIcon
+    Tab.DOCUMENTS -> FolderIcon
     Tab.SETTINGS -> Icons.Default.Settings
     Tab.MARKETS -> MarketsIcon
 }
